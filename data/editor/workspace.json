@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "camera": {
+    "x": 151.14747389229208,
+    "y": 4.168458808032028,
+    "zoom": 0.1
+  },
+  "frames": {
+    "e4c313ae-eca1-4602-8606-77880cc14ab2": {
+      "x": 220,
+      "y": 160,
+      "width": 1440,
+      "height": 960,
+      "zIndex": 6,
+      "viewport": "desktop"
+    },
+    "3fcaa480-3f57-4169-8844-8beaf2e2e644": {
+      "x": 1900,
+      "y": 160,
+      "width": 1440,
+      "height": 960,
+      "zIndex": 2,
+      "viewport": "desktop"
+    },
+    "d49e023b-8eb6-4e10-a2c2-bc160ca8d25b": {
+      "x": 3580,
+      "y": 160,
+      "width": 1440,
+      "height": 960,
+      "zIndex": 3,
+      "viewport": "desktop"
+    },
+    "2e92715b-5bdc-447b-9875-21c7dd52cfca": {
+      "x": 1067.1209257596502,
+      "y": 2212.37388785687,
+      "width": 1440,
+      "height": 960,
+      "zIndex": 5,
+      "viewport": "desktop"
+    }
+  },
+  "pageOrder": [
+    "e4c313ae-eca1-4602-8606-77880cc14ab2",
+    "3fcaa480-3f57-4169-8844-8beaf2e2e644",
+    "d49e023b-8eb6-4e10-a2c2-bc160ca8d25b",
+    "2e92715b-5bdc-447b-9875-21c7dd52cfca"
+  ]
+}

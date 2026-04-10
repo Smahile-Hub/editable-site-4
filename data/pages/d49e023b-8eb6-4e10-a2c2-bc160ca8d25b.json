@@ -1,0 +1,76 @@
+{
+  "id": "d49e023b-8eb6-4e10-a2c2-bc160ca8d25b",
+  "title": "About",
+  "slug": "about",
+  "status": "published",
+  "source": {
+    "version": 2,
+    "sections": [
+      {
+        "id": "a788d30d-8967-4c57-a3d3-3761034dea00",
+        "type": "navbar",
+        "props": {
+          "theme": "light",
+          "brand": "Northstar",
+          "linkOneLabel": "Work",
+          "linkOneHref": "/work",
+          "linkTwoLabel": "Services",
+          "linkTwoHref": "/services",
+          "linkThreeLabel": "About",
+          "linkThreeHref": "/about",
+          "ctaLabel": "Book a call",
+          "ctaHref": "/contact"
+        }
+      },
+      {
+        "id": "67200634-3c91-4f3b-8de3-11dc7eab1956",
+        "type": "hero",
+        "props": {
+          "theme": "dark",
+          "eyebrow": "About this foundation",
+          "heading": "The canvas now leads, and the runtime stays real.",
+          "body": "Pages are made of actual React-backed sections, not a loose export blob. That gives the editor a better long-term spine for components, responsive behavior, and plugins.",
+          "primaryLabel": "Back home",
+          "primaryHref": "/",
+          "secondaryLabel": "Open studio",
+          "secondaryHref": "/studio",
+          "imageUrl": "https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=1400&q=80",
+          "imageAlt": "Modern workspace with screens and warm lighting"
+        }
+      },
+      {
+        "id": "1b41b8ec-c077-42a0-885b-44bf797b506b",
+        "type": "featureGrid",
+        "props": {
+          "eyebrow": "What changed",
+          "heading": "A calmer editor with stronger internals.",
+          "body": "Step two adds a reusable section system, live overlays, and inspector-driven editing without collapsing back into a cramped dashboard.",
+          "theme": "light",
+          "cardOneTitle": "Top-level selection",
+          "cardOneBody": "Users click real sections in the frame and edit them from the inspector with clear layer feedback.",
+          "cardTwoTitle": "Shared structure",
+          "cardTwoBody": "Desktop, tablet, and mobile previews all point at the same section order and data in this milestone.",
+          "cardThreeTitle": "Future runway",
+          "cardThreeBody": "This gives the editor a clean next move into deeper nested components and richer responsive controls."
+        }
+      },
+      {
+        "id": "b19f9114-71f5-42d1-9870-f6b956a4392f",
+        "type": "footer",
+        "props": {
+          "theme": "light",
+          "brand": "Northstar",
+          "body": "A page builder designed around real runtime output and a calmer editing flow.",
+          "linkOneLabel": "Privacy",
+          "linkOneHref": "/privacy",
+          "linkTwoLabel": "Terms",
+          "linkTwoHref": "/terms",
+          "linkThreeLabel": "Contact",
+          "linkThreeHref": "/contact"
+        }
+      }
+    ]
+  },
+  "createdAt": "2026-04-10T14:05:47.462Z",
+  "updatedAt": "2026-04-10T14:05:47.462Z"
+}
