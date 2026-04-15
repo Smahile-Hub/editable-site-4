@@ -1,5 +1,7 @@
 import { isSectionTypeId } from "./section-registry";
 import type {
+  CanvasPageSource,
+  FreeElement,
   PageDocument,
   PageSectionInstance,
   StructuredPageSource,
@@ -9,11 +11,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-export function isPageSectionInstance(value: unknown): value is PageSectionInstance {
-  if (!isRecord(value)) {
-    return false;
-  }
-
+export function isPageSectionInstance(
+  value: unknown,
+): value is PageSectionInstance {
+  if (!isRecord(value)) return false;
   return (
     typeof value.id === "string" &&
     isSectionTypeId(value.type) &&
@@ -21,13 +22,30 @@ export function isPageSectionInstance(value: unknown): value is PageSectionInsta
   );
 }
 
+function isFreeElement(value: unknown): value is FreeElement {
+  if (!isRecord(value)) return false;
+  if (
+    typeof value.id !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.x !== "number" ||
+    typeof value.y !== "number" ||
+    typeof value.width !== "number" ||
+    typeof value.height !== "number"
+  ) {
+    return false;
+  }
+  return (
+    value.type === "rectangle" ||
+    value.type === "text" ||
+    value.type === "image" ||
+    value.type === "button"
+  );
+}
+
 export function isStructuredPageSource(
   value: unknown,
 ): value is StructuredPageSource {
-  if (!isRecord(value)) {
-    return false;
-  }
-
+  if (!isRecord(value)) return false;
   return (
     value.version === 2 &&
     Array.isArray(value.sections) &&
@@ -35,17 +53,33 @@ export function isStructuredPageSource(
   );
 }
 
-export function isPageDocument(value: unknown): value is PageDocument {
-  if (!isRecord(value)) {
-    return false;
-  }
+export function isCanvasPageSource(
+  value: unknown,
+): value is CanvasPageSource {
+  if (!isRecord(value)) return false;
+  return (
+    value.version === 3 &&
+    Array.isArray(value.sections) &&
+    value.sections.every(isPageSectionInstance) &&
+    Array.isArray(value.elements) &&
+    value.elements.every(isFreeElement)
+  );
+}
 
+export function isValidPageSource(
+  value: unknown,
+): value is StructuredPageSource | CanvasPageSource {
+  return isStructuredPageSource(value) || isCanvasPageSource(value);
+}
+
+export function isPageDocument(value: unknown): value is PageDocument {
+  if (!isRecord(value)) return false;
   return (
     typeof value.id === "string" &&
     typeof value.title === "string" &&
     typeof value.slug === "string" &&
     (value.status === "draft" || value.status === "published") &&
-    isStructuredPageSource(value.source) &&
+    isValidPageSource(value.source) &&
     typeof value.createdAt === "string" &&
     typeof value.updatedAt === "string"
   );

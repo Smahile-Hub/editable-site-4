@@ -1,9 +1,29 @@
-import type { SectionTypeId } from "@/lib/pages/types";
+import type { FreeElementType } from "@/lib/pages/types";
 
 export type FrameViewportPreset = "desktop" | "tablet" | "mobile";
 
 export type EditorLeftPanelTab = "pages" | "layers" | "assets";
-export type EditorCanvasTool = "select" | "hand";
+
+export type EditorCanvasTool =
+  | "select"
+  | "hand"
+  | "rectangle"
+  | "text"
+  | "image"
+  | "button";
+
+export type EditorDrawTool = Exclude<
+  EditorCanvasTool,
+  "select" | "hand"
+>;
+
+export function isDrawTool(tool: EditorCanvasTool): tool is EditorDrawTool {
+  return tool === "rectangle" || tool === "text" || tool === "image" || tool === "button";
+}
+
+export function drawToolToElementType(tool: EditorDrawTool): FreeElementType {
+  return tool;
+}
 
 export interface EditorCamera {
   x: number;
@@ -27,9 +47,15 @@ export interface EditorWorkspaceDocument {
   pageOrder: string[];
 }
 
+export interface EditorElementSelection {
+  pageId: string;
+  elementId: string;
+  kind: "element" | "section";
+}
+
 export interface EditorFrameSectionMetric {
   id: string;
-  type: SectionTypeId;
+  type: string;
   label: string;
   top: number;
   height: number;

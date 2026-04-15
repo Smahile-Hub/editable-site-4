@@ -1,0 +1,587 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import {
+  getSectionDefinition,
+  mergeSectionProps,
+} from "@/lib/pages/section-registry";
+import type {
+  ButtonElement,
+  CanvasPageSource,
+  FreeElement,
+  ImageElement,
+  PageSectionInstance,
+  RectangleElement,
+  TextElement,
+} from "@/lib/pages/types";
+import { createElement } from "@/lib/pages/source";
+import type { EditorCanvasTool } from "@/lib/editor/types";
+import { isDrawTool, drawToolToElementType } from "@/lib/editor/types";
+import type { PageSummary } from "@/lib/pages/types";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type ResizeHandle = "nw" | "n" | "ne" | "w" | "e" | "sw" | "s" | "se";
+
+interface DrawState {
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
+}
+
+interface DragState {
+  elementId: string;
+  startClientX: number;
+  startClientY: number;
+  startElemX: number;
+  startElemY: number;
+}
+
+interface ResizeState {
+  elementId: string;
+  handle: ResizeHandle;
+  startClientX: number;
+  startClientY: number;
+  startX: number;
+  startY: number;
+  startWidth: number;
+  startHeight: number;
+}
+
+export interface CanvasFrameProps {
+  source: CanvasPageSource;
+  activeTool: EditorCanvasTool;
+  selectedElementId: string | null;
+  selectedSectionId: string | null;
+  zoom: number;
+  pages: PageSummary[];
+  onElementSelect: (elementId: string | null) => void;
+  onSectionSelect: (sectionId: string | null) => void;
+  onElementChange: (elementId: string, updates: Partial<FreeElement>) => void;
+  onElementCreate: (element: FreeElement) => void;
+  onHeightChange: (height: number) => void;
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function cn(...parts: Array<string | false | null | undefined>) {
+  return parts.filter(Boolean).join(" ");
+}
+
+function drawRect(draw: DrawState) {
+  return {
+    x: Math.min(draw.startX, draw.currentX),
+    y: Math.min(draw.startY, draw.currentY),
+    width: Math.abs(draw.currentX - draw.startX),
+    height: Math.abs(draw.currentY - draw.startY),
+  };
+}
+
+const HANDLE_POSITIONS: Record<
+  ResizeHandle,
+  { left: string; top: string; cursor: string }
+> = {
+  nw: { left: "0%", top: "0%", cursor: "nw-resize" },
+  n:  { left: "50%", top: "0%", cursor: "n-resize" },
+  ne: { left: "100%", top: "0%", cursor: "ne-resize" },
+  w:  { left: "0%", top: "50%", cursor: "w-resize" },
+  e:  { left: "100%", top: "50%", cursor: "e-resize" },
+  sw: { left: "0%", top: "100%", cursor: "sw-resize" },
+  s:  { left: "50%", top: "100%", cursor: "s-resize" },
+  se: { left: "100%", top: "100%", cursor: "se-resize" },
+};
+
+function applyResize(
+  state: ResizeState,
+  clientX: number,
+  clientY: number,
+  zoom: number,
+): { x: number; y: number; width: number; height: number } {
+  const dx = (clientX - state.startClientX) / zoom;
+  const dy = (clientY - state.startClientY) / zoom;
+  const h = state.handle;
+
+  let x = state.startX;
+  let y = state.startY;
+  let width = state.startWidth;
+  let height = state.startHeight;
+
+  if (h.includes("e")) width = Math.max(10, state.startWidth + dx);
+  if (h.includes("s")) height = Math.max(10, state.startHeight + dy);
+  if (h.includes("w")) {
+    const newWidth = Math.max(10, state.startWidth - dx);
+    x = state.startX + (state.startWidth - newWidth);
+    width = newWidth;
+  }
+  if (h.includes("n")) {
+    const newHeight = Math.max(10, state.startHeight - dy);
+    y = state.startY + (state.startHeight - newHeight);
+    height = newHeight;
+  }
+
+  return { x, y, width, height };
+}
+
+// ─── Element renderer ─────────────────────────────────────────────────────────
+
+function RectangleRenderer({ el }: { el: RectangleElement }) {
+  return (
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        background: el.fill,
+        border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
+        borderRadius: el.borderRadius,
+        opacity: el.opacity,
+        boxSizing: "border-box",
+      }}
+    />
+  );
+}
+
+function TextRenderer({ el }: { el: TextElement }) {
+  const weightMap: Record<string, number> = {
+    normal: 400, medium: 500, semibold: 600, bold: 700,
+  };
+  return (
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        fontSize: el.fontSize,
+        fontWeight: weightMap[el.fontWeight] ?? 400,
+        color: el.color,
+        textAlign: el.textAlign,
+        lineHeight: el.lineHeight,
+        opacity: el.opacity,
+        overflow: "hidden",
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-word",
+      }}
+    >
+      {el.content}
+    </div>
+  );
+}
+
+function ImageRenderer({ el }: { el: ImageElement }) {
+  if (!el.src) {
+    return (
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          borderRadius: el.borderRadius,
+          opacity: el.opacity,
+          background: "#e2e8f0",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "#94a3b8",
+          fontSize: 12,
+          fontFamily: "sans-serif",
+        }}
+      >
+        Image
+      </div>
+    );
+  }
+  return (
+    <img
+      alt={el.alt}
+      src={el.src}
+      style={{
+        width: "100%",
+        height: "100%",
+        objectFit: el.objectFit,
+        borderRadius: el.borderRadius,
+        opacity: el.opacity,
+        display: "block",
+      }}
+    />
+  );
+}
+
+function ButtonRenderer({ el }: { el: ButtonElement }) {
+  const weightMap: Record<string, number> = {
+    normal: 400, medium: 500, semibold: 600, bold: 700,
+  };
+  return (
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        background: el.fill,
+        color: el.textColor,
+        borderRadius: el.borderRadius,
+        fontSize: el.fontSize,
+        fontWeight: weightMap[el.fontWeight] ?? 600,
+        opacity: el.opacity,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
+        boxSizing: "border-box",
+        cursor: "default",
+        userSelect: "none",
+        fontFamily: "sans-serif",
+      }}
+    >
+      {el.label}
+    </div>
+  );
+}
+
+function ElementRenderer({ el }: { el: FreeElement }) {
+  switch (el.type) {
+    case "rectangle": return <RectangleRenderer el={el} />;
+    case "text": return <TextRenderer el={el} />;
+    case "image": return <ImageRenderer el={el} />;
+    case "button": return <ButtonRenderer el={el} />;
+  }
+}
+
+// ─── Section renderer ─────────────────────────────────────────────────────────
+
+function SectionWrapper({
+  section,
+  isSelected,
+  onClick,
+}: {
+  section: PageSectionInstance;
+  isSelected: boolean;
+  onClick: (event: React.MouseEvent<HTMLDivElement>) => void;
+}) {
+  const definition = getSectionDefinition(section.type);
+  const props = mergeSectionProps(definition.defaultProps, section.props);
+  const label = definition.getLayerTitle(props);
+
+  return (
+    <div
+      className={cn(
+        "relative transition-[outline]",
+        isSelected
+          ? "outline outline-2 outline-[#4d8dff]"
+          : "outline outline-0 outline-[#4d8dff]",
+      )}
+      data-section-id={section.id}
+      data-section-label={label}
+      data-section-type={section.type}
+      onClick={onClick}
+    >
+      {definition.render(props)}
+    </div>
+  );
+}
+
+// ─── Main component ───────────────────────────────────────────────────────────
+
+export function CanvasFrame({
+  source,
+  activeTool,
+  selectedElementId,
+  selectedSectionId,
+  zoom,
+  onElementSelect,
+  onSectionSelect,
+  onElementChange,
+  onElementCreate,
+  onHeightChange,
+}: CanvasFrameProps) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const drawStateRef = useRef<DrawState | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
+  const resizeStateRef = useRef<ResizeState | null>(null);
+  const [drawPreview, setDrawPreview] = useState<DrawState | null>(null);
+
+  // Report height changes to parent
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      onHeightChange(Math.ceil(el.scrollHeight));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [onHeightChange]);
+
+  // ─── Coordinate helper ─────────────────────────────────────────────────────
+  function toLocalCoords(clientX: number, clientY: number) {
+    const rect = contentRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left) / zoom,
+      y: (clientY - rect.top) / zoom,
+    };
+  }
+
+  // ─── Canvas pointer events (draw tool) ────────────────────────────────────
+  function handleCanvasPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (!isDrawTool(activeTool)) return;
+    e.stopPropagation();
+    const { x, y } = toLocalCoords(e.clientX, e.clientY);
+    drawStateRef.current = { startX: x, startY: y, currentX: x, currentY: y };
+    setDrawPreview({ startX: x, startY: y, currentX: x, currentY: y });
+    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+  }
+
+  function handleCanvasPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (!drawStateRef.current) return;
+    const { x, y } = toLocalCoords(e.clientX, e.clientY);
+    drawStateRef.current.currentX = x;
+    drawStateRef.current.currentY = y;
+    setDrawPreview({ ...drawStateRef.current });
+  }
+
+  function handleCanvasPointerUp() {
+    if (!drawStateRef.current || !isDrawTool(activeTool)) return;
+    const draw = drawStateRef.current;
+    drawStateRef.current = null;
+    setDrawPreview(null);
+
+    const rect = drawRect(draw);
+    const minSize = 8;
+    if (rect.width < minSize && rect.height < minSize) {
+      // tiny click — create with default size
+      const defaultW = activeTool === "text" ? 200 : activeTool === "button" ? 140 : 160;
+      const defaultH = activeTool === "text" ? 40 : activeTool === "button" ? 44 : 160;
+      const el = createElement(drawToolToElementType(activeTool), draw.startX, draw.startY, defaultW, defaultH);
+      onElementCreate(el);
+      onElementSelect(el.id);
+    } else {
+      const el = createElement(drawToolToElementType(activeTool), rect.x, rect.y, rect.width, rect.height);
+      onElementCreate(el);
+      onElementSelect(el.id);
+    }
+  }
+
+  // ─── Element pointer events (drag / select) ────────────────────────────────
+  function handleElementPointerDown(
+    e: React.PointerEvent<HTMLDivElement>,
+    elementId: string,
+  ) {
+    if (activeTool !== "select") return;
+    e.stopPropagation();
+    onElementSelect(elementId);
+    const el = source.elements.find((el) => el.id === elementId);
+    if (!el) return;
+    dragStateRef.current = {
+      elementId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startElemX: el.x,
+      startElemY: el.y,
+    };
+    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+  }
+
+  function handleElementPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragStateRef.current;
+    if (!drag) return;
+    const dx = (e.clientX - drag.startClientX) / zoom;
+    const dy = (e.clientY - drag.startClientY) / zoom;
+    onElementChange(drag.elementId, {
+      x: Math.round(drag.startElemX + dx),
+      y: Math.round(drag.startElemY + dy),
+    });
+  }
+
+  function handleElementPointerUp() {
+    dragStateRef.current = null;
+  }
+
+  // ─── Resize handle pointer events ─────────────────────────────────────────
+  function handleResizePointerDown(
+    e: React.PointerEvent<HTMLDivElement>,
+    elementId: string,
+    handle: ResizeHandle,
+  ) {
+    e.stopPropagation();
+    const el = source.elements.find((el) => el.id === elementId);
+    if (!el) return;
+    resizeStateRef.current = {
+      elementId,
+      handle,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startX: el.x,
+      startY: el.y,
+      startWidth: el.width,
+      startHeight: el.height,
+    };
+    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+  }
+
+  function handleResizePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const state = resizeStateRef.current;
+    if (!state) return;
+    const next = applyResize(state, e.clientX, e.clientY, zoom);
+    onElementChange(state.elementId, {
+      x: Math.round(next.x),
+      y: Math.round(next.y),
+      width: Math.round(next.width),
+      height: Math.round(next.height),
+    });
+  }
+
+  function handleResizePointerUp() {
+    resizeStateRef.current = null;
+  }
+
+  const drawToolActive = isDrawTool(activeTool);
+
+  return (
+    <div
+      ref={contentRef}
+      className="relative bg-white"
+      style={{
+        cursor: drawToolActive ? "crosshair" : activeTool === "hand" ? "grab" : "default",
+      }}
+      onPointerDown={drawToolActive ? handleCanvasPointerDown : undefined}
+      onPointerMove={drawToolActive ? handleCanvasPointerMove : undefined}
+      onPointerUp={drawToolActive ? handleCanvasPointerUp : undefined}
+      onClick={
+        !drawToolActive && activeTool === "select"
+          ? () => { onElementSelect(null); onSectionSelect(null); }
+          : undefined
+      }
+    >
+      {/* ── Sections ── */}
+      {source.sections.map((section) => (
+        <SectionWrapper
+          key={section.id}
+          section={section}
+          isSelected={selectedSectionId === section.id}
+          onClick={(e?: React.MouseEvent) => {
+            e?.stopPropagation();
+            onSectionSelect(section.id);
+            onElementSelect(null);
+          }}
+        />
+      ))}
+
+      {/* ── Free elements ── */}
+      {[...source.elements]
+        .sort((a, b) => a.zIndex - b.zIndex)
+        .map((el) => {
+          const isSelected = selectedElementId === el.id;
+          const handleSize = Math.max(6, 9 / zoom);
+
+          return (
+            <div
+              key={el.id}
+              style={{
+                position: "absolute",
+                left: el.x,
+                top: el.y,
+                width: el.width,
+                height: el.height,
+                zIndex: el.zIndex + 10,
+                outline: isSelected
+                  ? "2px solid #4d8dff"
+                  : "1px solid transparent",
+                outlineOffset: 1,
+                cursor: activeTool === "select" ? "move" : "default",
+                userSelect: "none",
+              }}
+              onPointerDown={(e) => handleElementPointerDown(e, el.id)}
+              onPointerMove={handleElementPointerMove}
+              onPointerUp={handleElementPointerUp}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (activeTool === "select") onElementSelect(el.id);
+              }}
+            >
+              <ElementRenderer el={el} />
+
+              {/* Hover outline for non-selected */}
+              {!isSelected && activeTool === "select" && (
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: -1,
+                    border: "1px solid #4d8dff",
+                    borderRadius: "inherit",
+                    opacity: 0,
+                    pointerEvents: "none",
+                    transition: "opacity 0.1s",
+                  }}
+                  className="element-hover-outline"
+                />
+              )}
+
+              {/* Resize handles */}
+              {isSelected &&
+                (Object.entries(HANDLE_POSITIONS) as [ResizeHandle, typeof HANDLE_POSITIONS[ResizeHandle]][]).map(
+                  ([handle, pos]) => (
+                    <div
+                      key={handle}
+                      style={{
+                        position: "absolute",
+                        left: pos.left,
+                        top: pos.top,
+                        width: handleSize,
+                        height: handleSize,
+                        background: "white",
+                        border: "2px solid #4d8dff",
+                        borderRadius: 2,
+                        transform: "translate(-50%, -50%)",
+                        cursor: pos.cursor,
+                        zIndex: 1,
+                      }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        handleResizePointerDown(e, el.id, handle);
+                      }}
+                      onPointerMove={handleResizePointerMove}
+                      onPointerUp={handleResizePointerUp}
+                    />
+                  ),
+                )}
+            </div>
+          );
+        })}
+
+      {/* ── Draw preview ── */}
+      {drawPreview && (() => {
+        const r = drawRect(drawPreview);
+        return (
+          <div
+            style={{
+              position: "absolute",
+              left: r.x,
+              top: r.y,
+              width: Math.max(r.width, 1),
+              height: Math.max(r.height, 1),
+              border: "2px dashed #4d8dff",
+              background: "rgba(77,141,255,0.08)",
+              borderRadius: 4,
+              pointerEvents: "none",
+              zIndex: 9999,
+            }}
+          />
+        );
+      })()}
+
+      {/* ── Empty state ── */}
+      {source.sections.length === 0 && source.elements.length === 0 && (
+        <div className="pointer-events-none flex min-h-[600px] items-center justify-center p-10">
+          <div className="w-full max-w-md rounded-[28px] border border-dashed border-slate-200 bg-slate-50 px-8 py-10 text-center">
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
+              Empty page
+            </p>
+            <p className="mt-3 text-lg font-semibold tracking-tight text-slate-700">
+              Draw a shape or add a section
+            </p>
+            <p className="mt-2 text-sm leading-7 text-slate-500">
+              Pick a tool from the toolbar to start building.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

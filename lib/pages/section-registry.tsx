@@ -533,7 +533,7 @@ const sectionDefinitions = {
                 {renderString(props.eyebrow, TESTIMONIAL_DEFAULTS.eyebrow)}
               </p>
               <p className="mt-5 text-2xl font-medium leading-[1.55] tracking-tight md:text-3xl">
-                "{renderString(props.quote, TESTIMONIAL_DEFAULTS.quote)}"
+                &ldquo;{renderString(props.quote, TESTIMONIAL_DEFAULTS.quote)}&rdquo;
               </p>
               <div className="mt-8">
                 <p className="text-base font-semibold">
@@ -653,11 +653,12 @@ const sectionDefinitions = {
     getLayerTitle: (rawProps: FooterProps) =>
       renderString(rawProps.brand, FOOTER_DEFAULTS.brand),
   } satisfies SectionDefinition<FooterProps>,
-} satisfies Record<SectionTypeId, SectionDefinition>;
+};
 
-export const SECTION_DEFINITIONS = sectionDefinitions;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const SECTION_DEFINITIONS = sectionDefinitions as unknown as Record<SectionTypeId, SectionDefinition<any>>;
 
-export const SECTION_LIBRARY = Object.values(sectionDefinitions);
+export const SECTION_LIBRARY = Object.values(SECTION_DEFINITIONS);
 
 export function isSectionTypeId(value: unknown): value is SectionTypeId {
   return typeof value === "string" && value in SECTION_DEFINITIONS;
@@ -669,7 +670,8 @@ export function getSectionDefinition(type: SectionTypeId) {
 
 export function getSectionDisplayName(section: PageSectionInstance) {
   const definition = getSectionDefinition(section.type);
-  const props = mergeSectionProps(definition.defaultProps, section.props);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const props = mergeSectionProps(definition.defaultProps as any, section.props);
 
   return definition.getLayerTitle(props);
 }

@@ -8,7 +8,7 @@ import { createSeedPages } from "@/lib/pages/seed-pages";
 import { createEmptyPageSource } from "@/lib/pages/source";
 import {
   isPageDocument,
-  isStructuredPageSource,
+  isValidPageSource,
 } from "@/lib/pages/validation";
 
 import { assertSlugAllowed, normalizeSlug } from "./slug";
@@ -264,7 +264,7 @@ export const pageStore: PageStore = {
   async savePageContent(id, input) {
     const existingPage = await requirePage(id);
 
-    if (!isStructuredPageSource(input.source)) {
+    if (!isValidPageSource(input.source)) {
       throw new Error("Invalid page source.");
     }
 

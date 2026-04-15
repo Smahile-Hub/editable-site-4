@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { assertAdminApiRequest, errorJson } from "@/lib/auth/admin-api";
 import { pageStore } from "@/lib/pages/page-store";
-import { isStructuredPageSource } from "@/lib/pages/validation";
+import { isValidPageSource } from "@/lib/pages/validation";
 
 type RouteContext = {
   params: Promise<{
@@ -26,9 +26,9 @@ export async function PUT(request: NextRequest, context: RouteContext) {
 
   const body = await request.json().catch(() => null);
 
-  if (!isStructuredPageSource(body?.source)) {
+  if (!isValidPageSource(body?.source)) {
     return NextResponse.json(
-      { error: "A valid section-based page source is required." },
+      { error: "A valid page source is required." },
       { status: 400 },
     );
   }

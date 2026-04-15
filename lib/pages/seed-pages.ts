@@ -1,13 +1,13 @@
 import crypto from "node:crypto";
 
 import { createEmptyPageSource, createSectionInstance } from "./source";
-import type { PageDocument, StructuredPageSource } from "./types";
+import type { CanvasPageSource, PageDocument, StructuredPageSource } from "./types";
 
 function createPageDocument(input: {
   title: string;
   slug: string;
   status: "draft" | "published";
-  source: StructuredPageSource;
+  source: StructuredPageSource | CanvasPageSource;
   timestamp: string;
 }) {
   return {

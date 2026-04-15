@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -21,25 +22,36 @@ import type {
   EditorLeftPanelTab,
   EditorWorkspaceDocument,
 } from "@/lib/editor/types";
+import { isDrawTool } from "@/lib/editor/types";
 import { slugToPath } from "@/lib/pages/slug";
-import type { PageDocument, PageSummary } from "@/lib/pages/types";
+import type {
+  ButtonElement,
+  CanvasPageSource,
+  FreeElement,
+  ImageElement,
+  PageDocument,
+  PageSectionInstance,
+  PageSummary,
+  RectangleElement,
+  TextElement,
+} from "@/lib/pages/types";
+import { toV3Source } from "@/lib/pages/types";
+import { createSectionInstance } from "@/lib/pages/source";
+import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-registry";
+import type { SectionTypeId } from "@/lib/pages/types";
+import { CanvasFrame } from "@/components/admin/canvas-frame";
+import { InspectorFields } from "@/components/admin/inspector-fields";
+import { SectionLibraryDialog } from "@/components/admin/section-library-dialog";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
 
 type AdminAppProps = {
   initialPages: PageSummary[];
   initialWorkspace: EditorWorkspaceDocument;
 };
 
-type Notice =
-  | {
-      kind: "error" | "success";
-      message: string;
-    }
-  | null;
-
-type ViewportSize = {
-  width: number;
-  height: number;
-};
+type Notice = { kind: "error" | "success"; message: string } | null;
+type ViewportSize = { width: number; height: number };
 
 type InteractionState =
   | null
@@ -62,275 +74,605 @@ type InteractionState =
       zoom: number;
     };
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
 function pageToSummary(page: PageDocument): PageSummary {
   return {
-    id: page.id,
-    title: page.title,
-    slug: page.slug,
-    status: page.status,
-    createdAt: page.createdAt,
-    updatedAt: page.updatedAt,
+    id: page.id, title: page.title, slug: page.slug,
+    status: page.status, createdAt: page.createdAt, updatedAt: page.updatedAt,
   };
 }
 
 function sortPages(pages: PageSummary[]) {
-  return [...pages].sort((left, right) => {
-    if (left.slug === "home") {
-      return -1;
-    }
-
-    if (right.slug === "home") {
-      return 1;
-    }
-
-    return right.updatedAt.localeCompare(left.updatedAt);
+  return [...pages].sort((l, r) => {
+    if (l.slug === "home") return -1;
+    if (r.slug === "home") return 1;
+    return r.updatedAt.localeCompare(l.updatedAt);
   });
 }
 
 function upsertPage(pages: PageSummary[], page: PageSummary) {
-  const nextPages = pages.filter((entry) => entry.id !== page.id);
-  nextPages.push(page);
-  return sortPages(nextPages);
+  const next = pages.filter((p) => p.id !== page.id);
+  next.push(page);
+  return sortPages(next);
 }
 
-function clampZoom(value: number) {
-  return Math.min(MAX_EDITOR_ZOOM, Math.max(MIN_EDITOR_ZOOM, value));
+function clampZoom(v: number) {
+  return Math.min(MAX_EDITOR_ZOOM, Math.max(MIN_EDITOR_ZOOM, v));
 }
 
-function formatDate(value: string) {
+function formatDate(v: string) {
   return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(value));
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  }).format(new Date(v));
 }
 
 function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
 
-async function readJson<T>(response: Response): Promise<T | null> {
-  return response.json().catch(() => null);
+async function readJson<T>(r: Response): Promise<T | null> {
+  return r.json().catch(() => null);
 }
 
-function getHighestZIndex(workspace: EditorWorkspaceDocument) {
-  return Object.values(workspace.frames).reduce(
-    (highest, frame) => Math.max(highest, frame.zIndex),
-    0,
-  );
+function getHighestZIndex(ws: EditorWorkspaceDocument) {
+  return Object.values(ws.frames).reduce((h, f) => Math.max(h, f.zIndex), 0);
 }
 
-function bringFrameToFront(
-  workspace: EditorWorkspaceDocument,
-  frameId: string,
-): EditorWorkspaceDocument {
-  const frame = workspace.frames[frameId];
+function bringFrameToFront(ws: EditorWorkspaceDocument, frameId: string): EditorWorkspaceDocument {
+  const frame = ws.frames[frameId];
+  if (!frame) return ws;
+  const hi = getHighestZIndex(ws);
+  if (frame.zIndex >= hi) return ws;
+  return { ...ws, frames: { ...ws.frames, [frameId]: { ...frame, zIndex: hi + 1 } } };
+}
 
-  if (!frame) {
-    return workspace;
-  }
-
-  const highestZIndex = getHighestZIndex(workspace);
-
-  if (frame.zIndex >= highestZIndex) {
-    return workspace;
-  }
-
+function createFrameAtViewport(ws: EditorWorkspaceDocument, vp: ViewportSize): EditorFrameLayout {
+  const cx = (vp.width / 2 - ws.camera.x) / ws.camera.zoom;
+  const cy = (vp.height / 2 - ws.camera.y) / ws.camera.zoom;
   return {
-    ...workspace,
-    frames: {
-      ...workspace.frames,
-      [frameId]: {
-        ...frame,
-        zIndex: highestZIndex + 1,
-      },
-    },
-  };
-}
-
-function createFrameAtViewport(
-  workspace: EditorWorkspaceDocument,
-  viewportSize: ViewportSize,
-): EditorFrameLayout {
-  const centerX = (viewportSize.width / 2 - workspace.camera.x) / workspace.camera.zoom;
-  const centerY = (viewportSize.height / 2 - workspace.camera.y) / workspace.camera.zoom;
-
-  return {
-    x: centerX - DEFAULT_FRAME_WIDTH / 2 + 80,
-    y: centerY - DEFAULT_FRAME_HEIGHT / 2 + 80,
+    x: cx - DEFAULT_FRAME_WIDTH / 2 + 80,
+    y: cy - DEFAULT_FRAME_HEIGHT / 2 + 80,
     width: DEFAULT_FRAME_WIDTH,
     height: DEFAULT_FRAME_HEIGHT,
-    zIndex: getHighestZIndex(workspace) + 1,
+    zIndex: getHighestZIndex(ws) + 1,
     viewport: "desktop",
   };
 }
 
-function removeFrameFromWorkspace(
-  workspace: EditorWorkspaceDocument,
-  pageId: string,
-): EditorWorkspaceDocument {
-  const nextFrames = { ...workspace.frames };
-  delete nextFrames[pageId];
+function createTidyFrameLayout(index: number) {
+  const frameGapX = 240;
+  const frameGapY = 220;
+  const frameColumns = 3;
+  const column = index % frameColumns;
+  const row = Math.floor(index / frameColumns);
 
   return {
-    ...workspace,
-    frames: nextFrames,
-    pageOrder: workspace.pageOrder.filter((entry) => entry !== pageId),
+    x: 220 + column * (DEFAULT_FRAME_WIDTH + frameGapX),
+    y: 160 + row * (DEFAULT_FRAME_HEIGHT + frameGapY),
   };
 }
 
-function shouldMountFrame(
-  frame: EditorFrameLayout,
-  camera: EditorWorkspaceDocument["camera"],
-  viewportSize: ViewportSize,
-) {
-  if (camera.zoom < 0.12) {
-    return false;
-  }
+function getWorkspaceBounds(ws: EditorWorkspaceDocument) {
+  const frames = Object.values(ws.frames);
 
-  const margin = 260;
-  const left = camera.x + frame.x * camera.zoom;
-  const top = camera.y + frame.y * camera.zoom;
-  const width = frame.width * camera.zoom;
-  const height = (frame.height + FRAME_HEADER_HEIGHT) * camera.zoom;
+  if (!frames.length) return null;
 
-  return (
-    left + width >= -margin &&
-    top + height >= -margin &&
-    left <= viewportSize.width + margin &&
-    top <= viewportSize.height + margin
+  const left = Math.min(...frames.map((frame) => frame.x));
+  const top = Math.min(...frames.map((frame) => frame.y));
+  const right = Math.max(...frames.map((frame) => frame.x + frame.width));
+  const bottom = Math.max(
+    ...frames.map((frame) => frame.y + frame.height + FRAME_HEADER_HEIGHT),
   );
+
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+function removeFrameFromWorkspace(ws: EditorWorkspaceDocument, pageId: string): EditorWorkspaceDocument {
+  const next = { ...ws.frames };
+  delete next[pageId];
+  return { ...ws, frames: next, pageOrder: ws.pageOrder.filter((id) => id !== pageId) };
+}
+
+function shouldMountFrame(frame: EditorFrameLayout, camera: EditorWorkspaceDocument["camera"], vp: ViewportSize) {
+  if (camera.zoom < 0.08) return false;
+  const margin = 400;
+  const l = camera.x + frame.x * camera.zoom;
+  const t = camera.y + frame.y * camera.zoom;
+  const w = frame.width * camera.zoom;
+  const h = (frame.height + FRAME_HEADER_HEIGHT) * camera.zoom;
+  return l + w >= -margin && t + h >= -margin && l <= vp.width + margin && t <= vp.height + margin;
 }
 
 function isTypingTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-
-  const tagName = target.tagName;
-
-  return (
-    target.isContentEditable ||
-    tagName === "INPUT" ||
-    tagName === "TEXTAREA" ||
-    tagName === "SELECT"
-  );
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return target.isContentEditable || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
 function createCanvasBackground(camera: EditorWorkspaceDocument["camera"]) {
-  const baseGrid = 24 * camera.zoom;
-  const majorGrid = 120 * camera.zoom;
-  const offsetX = ((camera.x % majorGrid) + majorGrid) % majorGrid;
-  const offsetY = ((camera.y % majorGrid) + majorGrid) % majorGrid;
-  const minorOffsetX = ((camera.x % baseGrid) + baseGrid) % baseGrid;
-  const minorOffsetY = ((camera.y % baseGrid) + baseGrid) % baseGrid;
-
+  const base = 24 * camera.zoom;
+  const major = 120 * camera.zoom;
+  const ox = ((camera.x % major) + major) % major;
+  const oy = ((camera.y % major) + major) % major;
+  const mx = ((camera.x % base) + base) % base;
+  const my = ((camera.y % base) + base) % base;
   return {
     backgroundColor: "#f5f5f2",
     backgroundImage: `
-      linear-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
-      linear-gradient(rgba(15, 23, 42, 0.09) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(15, 23, 42, 0.09) 1px, transparent 1px)
+      linear-gradient(rgba(15,23,42,0.045) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(15,23,42,0.045) 1px,transparent 1px),
+      linear-gradient(rgba(15,23,42,0.09) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(15,23,42,0.09) 1px,transparent 1px)
     `,
-    backgroundPosition: `
-      ${minorOffsetX}px ${minorOffsetY}px,
-      ${minorOffsetX}px ${minorOffsetY}px,
-      ${offsetX}px ${offsetY}px,
-      ${offsetX}px ${offsetY}px
-    `,
-    backgroundSize: `
-      ${baseGrid}px ${baseGrid}px,
-      ${baseGrid}px ${baseGrid}px,
-      ${majorGrid}px ${majorGrid}px,
-      ${majorGrid}px ${majorGrid}px
-    `,
+    backgroundPosition: `${mx}px ${my}px,${mx}px ${my}px,${ox}px ${oy}px,${ox}px ${oy}px`,
+    backgroundSize: `${base}px ${base}px,${base}px ${base}px,${major}px ${major}px,${major}px ${major}px`,
   };
 }
 
-function PagesIcon({ className }: { className?: string }) {
+// ─── Element type label ───────────────────────────────────────────────────────
+
+function elementTypeLabel(type: string) {
+  switch (type) {
+    case "rectangle": return "Rectangle";
+    case "text": return "Text";
+    case "image": return "Image";
+    case "button": return "Button";
+    default: return type;
+  }
+}
+
+// ─── Icons ────────────────────────────────────────────────────────────────────
+
+function Icon({ d, className }: { d: string; className?: string }) {
   return (
     <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 4h10.5A1.75 1.75 0 0 1 19 5.75v12.5A1.75 1.75 0 0 1 17.25 20H6.75A1.75 1.75 0 0 1 5 18.25V5.75A1.75 1.75 0 0 1 6.75 4Z" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="M8 8.5h8M8 12h8M8 15.5h5" />
+      <path strokeLinecap="round" strokeLinejoin="round" d={d} />
     </svg>
   );
 }
 
-function LayersIcon({ className }: { className?: string }) {
+const ICONS = {
+  pages: "M6.75 4h10.5A1.75 1.75 0 0 1 19 5.75v12.5A1.75 1.75 0 0 1 17.25 20H6.75A1.75 1.75 0 0 1 5 18.25V5.75A1.75 1.75 0 0 1 6.75 4ZM8 8.5h8M8 12h8M8 15.5h5",
+  layers: "m12 4 7 4-7 4-7-4 7-4Zm7 8-7 4-7-4m14 4-7 4-7-4",
+  assets: "M4 5.75A1.75 1.75 0 0 1 5.75 4h12.5A1.75 1.75 0 0 1 20 5.75v12.5A1.75 1.75 0 0 1 18.25 20H5.75A1.75 1.75 0 0 1 4 18.25V5.75Zm3.5 9.75 2.5-2.75 2.5 2 3.5-4.25 2.5 4.5M8 9a1.25 1.25 0 1 0 0-2.5A1.25 1.25 0 0 0 8 9Z",
+  cursor: "m5 3 12 8-5 1.5L14 21l-3.5-2-2-6-3.5 1L5 3Z",
+  hand: "M9.5 11V5.75a1.75 1.75 0 1 1 3.5 0V9M13 9V4.75a1.75 1.75 0 1 1 3.5 0V11m-10.5.5V8.75a1.75 1.75 0 1 1 3.5 0V15m-1.8 5H14a4 4 0 0 0 3.77-2.66l1.15-3.19A3 3 0 0 0 16.1 10H15",
+  minus: "M5 12h14",
+  plus: "M12 5v14M5 12h14",
+  move: "M12 2.75v18.5M2.75 12h18.5M7.5 7.5 12 2.75 16.5 7.5M7.5 16.5 12 21.25 16.5 16.5M7.5 7.5 2.75 12 7.5 16.5M16.5 7.5 21.25 12 16.5 16.5",
+  fit: "M4.75 9V4.75H9M15 4.75h4.25V9M19.25 15v4.25H15M9 19.25H4.75V15",
+  tidy: "M4.75 4.75h5.5v5.5h-5.5zM13.75 4.75h5.5v5.5h-5.5zM4.75 13.75h5.5v5.5h-5.5zM13.75 13.75h5.5v5.5h-5.5z",
+  external: "M13 5h6v6M10 14 19 5M19 13v5.25A1.75 1.75 0 0 1 17.25 20H5.75A1.75 1.75 0 0 1 4 18.25V6.75A1.75 1.75 0 0 1 5.75 5H11",
+  trash: "M4.5 6.75h15M9.75 3.75h4.5m-7.5 3 1 11.25A1.75 1.75 0 0 0 9.49 20h5.02a1.75 1.75 0 0 0 1.74-1.5l1-11.25",
+  logout: "M15.75 8.25 19.5 12l-3.75 3.75M10.5 12h9M10 4H6.75A1.75 1.75 0 0 0 5 5.75v12.5A1.75 1.75 0 0 0 6.75 20H10",
+  rect: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6Z",
+  text: "M4 6h16M4 12h10M4 18h7M12 6v12",
+  image: "M4 5.75A1.75 1.75 0 0 1 5.75 4h12.5A1.75 1.75 0 0 1 20 5.75v12.5A1.75 1.75 0 0 1 18.25 20H5.75A1.75 1.75 0 0 1 4 18.25V5.75Zm3.5 9.75 2.5-2.75 2.5 2 3.5-4.25 2.5 4.5M8 9a1.25 1.25 0 1 0 0-2.5A1.25 1.25 0 0 0 8 9Z",
+  button: "M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Zm5 3h8",
+  sections: "M4 6h16M4 10h16M4 14h16M4 18h16",
+  chevronUp: "M4.5 15.75 12 8.25l7.5 7.5",
+  chevronDown: "M19.5 8.25 12 15.75 4.5 8.25",
+  link: "M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244",
+  x: "M6 18 18 6M6 6l12 12",
+  eye: "M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.964-7.178ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+};
+
+// ─── Color input helper ───────────────────────────────────────────────────────
+
+function ColorRow({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="m12 4 7 4-7 4-7-4 7-4Zm7 8-7 4-7-4m14 4-7 4-7-4" />
-    </svg>
+    <label className="flex items-center justify-between gap-3">
+      <span className="text-xs text-slate-400">{label}</span>
+      <div className="flex items-center gap-2">
+        <input
+          className="h-6 w-6 cursor-pointer rounded border border-white/10"
+          type="color"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <input
+          className="w-24 rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1 text-xs text-white outline-none focus:border-[#68a1ff]"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </div>
+    </label>
   );
 }
 
-function AssetsIcon({ className }: { className?: string }) {
+function NumberRow({
+  label,
+  value,
+  onChange,
+  min = 0,
+  max = 9999,
+  step = 1,
+  unit = "",
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+}) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 5.75A1.75 1.75 0 0 1 5.75 4h12.5A1.75 1.75 0 0 1 20 5.75v12.5A1.75 1.75 0 0 1 18.25 20H5.75A1.75 1.75 0 0 1 4 18.25V5.75Z" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="m7.5 15.5 2.5-2.75 2.5 2 3.5-4.25 2.5 4.5M8 9a1.25 1.25 0 1 0 0-2.5A1.25 1.25 0 0 0 8 9Z" />
-    </svg>
+    <label className="flex items-center justify-between gap-3">
+      <span className="text-xs text-slate-400">{label}</span>
+      <div className="flex items-center gap-1">
+        <input
+          className="w-20 rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1 text-xs text-white outline-none focus:border-[#68a1ff]"
+          max={max}
+          min={min}
+          step={step}
+          type="number"
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+        {unit && <span className="text-xs text-slate-500">{unit}</span>}
+      </div>
+    </label>
   );
 }
 
-function CursorIcon({ className }: { className?: string }) {
+function SelectRow({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { label: string; value: string }[];
+  onChange: (v: string) => void;
+}) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="m5 3 12 8-5 1.5L14 21l-3.5-2-2-6-3.5 1L5 3Z" />
-    </svg>
+    <label className="flex items-center justify-between gap-3">
+      <span className="text-xs text-slate-400">{label}</span>
+      <select
+        className="rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1 text-xs text-white outline-none focus:border-[#68a1ff]"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>{o.label}</option>
+        ))}
+      </select>
+    </label>
   );
 }
 
-function HandIcon({ className }: { className?: string }) {
+// ─── Element inspector panel ──────────────────────────────────────────────────
+
+function ElementInspector({
+  element,
+  pages,
+  onElementChange,
+  onElementDelete,
+}: {
+  element: FreeElement;
+  pages: PageSummary[];
+  onElementChange: (updates: Partial<FreeElement>) => void;
+  onElementDelete: () => void;
+}) {
+  function change(updates: Partial<FreeElement>) {
+    onElementChange(updates);
+  }
+
+  const interaction = element.interactions[0] ?? null;
+
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M9.5 11V5.75a1.75 1.75 0 1 1 3.5 0V9M13 9V4.75a1.75 1.75 0 1 1 3.5 0V11m-10.5.5V8.75a1.75 1.75 0 1 1 3.5 0V15m-1.8 5H14a4 4 0 0 0 3.77-2.66l1.15-3.19A3 3 0 0 0 16.1 10H15" />
-    </svg>
+    <div className="space-y-4">
+      {/* Name */}
+      <div>
+        <label className="block">
+          <span className="mb-1 block text-xs uppercase tracking-[0.18em] text-slate-500">Name</span>
+          <input
+            className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-sm text-white outline-none focus:border-[#68a1ff]"
+            value={element.name}
+            onChange={(e) => change({ name: e.target.value })}
+          />
+        </label>
+      </div>
+
+      {/* Geometry */}
+      <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
+        <p className="mb-3 text-xs uppercase tracking-[0.18em] text-slate-500">Geometry</p>
+        <div className="grid grid-cols-2 gap-2">
+          {(["x", "y", "width", "height"] as const).map((key) => (
+            <label key={key} className="block">
+              <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">{key.toUpperCase()}</span>
+              <input
+                className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+                min="0"
+                step="1"
+                type="number"
+                value={Math.round(element[key])}
+                onChange={(e) => change({ [key]: Number(e.target.value) })}
+              />
+            </label>
+          ))}
+        </div>
+        <div className="mt-2">
+          <NumberRow
+            label="Opacity"
+            max={1}
+            min={0}
+            step={0.01}
+            value={element.opacity}
+            onChange={(v) => change({ opacity: v })}
+          />
+        </div>
+      </div>
+
+      {/* Appearance */}
+      <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
+        <p className="mb-3 text-xs uppercase tracking-[0.18em] text-slate-500">Appearance</p>
+        <div className="space-y-2">
+          {element.type === "rectangle" && (
+            <>
+              <ColorRow label="Fill" value={(element as RectangleElement).fill} onChange={(v) => change({ fill: v } as Partial<RectangleElement>)} />
+              <NumberRow label="Radius" value={(element as RectangleElement).borderRadius} onChange={(v) => change({ borderRadius: v } as Partial<RectangleElement>)} />
+              <NumberRow label="Border width" value={(element as RectangleElement).borderWidth} onChange={(v) => change({ borderWidth: v } as Partial<RectangleElement>)} />
+              {(element as RectangleElement).borderWidth > 0 && (
+                <ColorRow label="Border color" value={(element as RectangleElement).borderColor} onChange={(v) => change({ borderColor: v } as Partial<RectangleElement>)} />
+              )}
+            </>
+          )}
+          {element.type === "text" && (
+            <>
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-400">Content</span>
+                <textarea
+                  className="min-h-[80px] w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  value={(element as TextElement).content}
+                  onChange={(e) => change({ content: e.target.value } as Partial<TextElement>)}
+                />
+              </label>
+              <ColorRow label="Color" value={(element as TextElement).color} onChange={(v) => change({ color: v } as Partial<TextElement>)} />
+              <NumberRow label="Font size" min={6} value={(element as TextElement).fontSize} onChange={(v) => change({ fontSize: v } as Partial<TextElement>)} />
+              <SelectRow label="Weight" value={(element as TextElement).fontWeight} options={[
+                { label: "Normal", value: "normal" }, { label: "Medium", value: "medium" },
+                { label: "Semibold", value: "semibold" }, { label: "Bold", value: "bold" },
+              ]} onChange={(v) => change({ fontWeight: v } as Partial<TextElement>)} />
+              <SelectRow label="Align" value={(element as TextElement).textAlign} options={[
+                { label: "Left", value: "left" }, { label: "Center", value: "center" }, { label: "Right", value: "right" },
+              ]} onChange={(v) => change({ textAlign: v } as Partial<TextElement>)} />
+            </>
+          )}
+          {element.type === "image" && (
+            <>
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-400">Image URL</span>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  placeholder="https://..."
+                  type="url"
+                  value={(element as ImageElement).src}
+                  onChange={(e) => change({ src: e.target.value } as Partial<ImageElement>)}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-400">Alt text</span>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  value={(element as ImageElement).alt}
+                  onChange={(e) => change({ alt: e.target.value } as Partial<ImageElement>)}
+                />
+              </label>
+              <SelectRow label="Fit" value={(element as ImageElement).objectFit} options={[
+                { label: "Cover", value: "cover" }, { label: "Contain", value: "contain" }, { label: "Fill", value: "fill" },
+              ]} onChange={(v) => change({ objectFit: v } as Partial<ImageElement>)} />
+              <NumberRow label="Radius" value={(element as ImageElement).borderRadius} onChange={(v) => change({ borderRadius: v } as Partial<ImageElement>)} />
+            </>
+          )}
+          {element.type === "button" && (
+            <>
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-400">Label</span>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  value={(element as ButtonElement).label}
+                  onChange={(e) => change({ label: e.target.value } as Partial<ButtonElement>)}
+                />
+              </label>
+              <ColorRow label="Fill" value={(element as ButtonElement).fill} onChange={(v) => change({ fill: v } as Partial<ButtonElement>)} />
+              <ColorRow label="Text color" value={(element as ButtonElement).textColor} onChange={(v) => change({ textColor: v } as Partial<ButtonElement>)} />
+              <NumberRow label="Radius" value={(element as ButtonElement).borderRadius} onChange={(v) => change({ borderRadius: v } as Partial<ButtonElement>)} />
+              <NumberRow label="Font size" min={8} value={(element as ButtonElement).fontSize} onChange={(v) => change({ fontSize: v } as Partial<ButtonElement>)} />
+              <SelectRow label="Weight" value={(element as ButtonElement).fontWeight} options={[
+                { label: "Normal", value: "normal" }, { label: "Medium", value: "medium" },
+                { label: "Semibold", value: "semibold" }, { label: "Bold", value: "bold" },
+              ]} onChange={(v) => change({ fontWeight: v } as Partial<ButtonElement>)} />
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-400">Fallback href</span>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  placeholder="/page or https://..."
+                  value={(element as ButtonElement).href}
+                  onChange={(e) => change({ href: e.target.value } as Partial<ButtonElement>)}
+                />
+              </label>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Prototype interactions */}
+      <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
+        <div className="mb-3 flex items-center justify-between">
+          <p className="text-xs uppercase tracking-[0.18em] text-slate-500">Interaction</p>
+          {interaction ? (
+            <button
+              className="text-xs text-rose-300 hover:text-rose-100"
+              onClick={() => change({ interactions: [] })}
+              type="button"
+            >
+              Remove
+            </button>
+          ) : (
+            <button
+              className="text-xs text-[#68a1ff] hover:text-white"
+              onClick={() =>
+                change({
+                  interactions: [
+                    {
+                      trigger: "click",
+                      action: "navigate",
+                      targetPageId: pages[0]?.id ?? "",
+                      targetSlug: pages[0]?.slug ?? "",
+                      transition: "none",
+                    },
+                  ],
+                })
+              }
+              type="button"
+            >
+              + Add
+            </button>
+          )}
+        </div>
+        {interaction && (
+          <div className="space-y-2">
+            <div className="text-xs text-slate-400">On click → navigate to</div>
+            <select
+              className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+              value={interaction.targetPageId}
+              onChange={(e) => {
+                const page = pages.find((p) => p.id === e.target.value);
+                change({
+                  interactions: [
+                    {
+                      ...interaction,
+                      targetPageId: e.target.value,
+                      targetSlug: page?.slug ?? "",
+                    },
+                  ],
+                });
+              }}
+            >
+              {pages.map((p) => (
+                <option key={p.id} value={p.id}>{p.title} — {slugToPath(p.slug)}</option>
+              ))}
+            </select>
+            <SelectRow
+              label="Transition"
+              value={interaction.transition}
+              options={[
+                { label: "None", value: "none" },
+                { label: "Fade", value: "fade" },
+              ]}
+              onChange={(v) =>
+                change({ interactions: [{ ...interaction, transition: v as "none" | "fade" }] })
+              }
+            />
+          </div>
+        )}
+        {!interaction && (
+          <p className="text-xs text-slate-500">No interaction. Click + Add to link this element to a page.</p>
+        )}
+      </div>
+
+      {/* Delete */}
+      <button
+        className="w-full rounded-2xl border border-rose-400/20 bg-rose-500/8 px-4 py-2.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/14"
+        onClick={onElementDelete}
+        type="button"
+      >
+        Delete element
+      </button>
+    </div>
   );
 }
 
-function PlusIcon({ className }: { className?: string }) {
+// ─── Section inspector ────────────────────────────────────────────────────────
+
+function SectionInspector({
+  section,
+  allSections,
+  onSectionChange,
+  onSectionDelete,
+  onSectionMove,
+}: {
+  section: PageSectionInstance;
+  allSections: PageSectionInstance[];
+  onSectionChange: (id: string, props: Record<string, unknown>) => void;
+  onSectionDelete: (id: string) => void;
+  onSectionMove: (id: string, dir: "up" | "down") => void;
+}) {
+  const definition = getSectionDefinition(section.type);
+  const props = mergeSectionProps(definition.defaultProps, section.props);
+  const idx = allSections.findIndex((s) => s.id === section.id);
+
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
-    </svg>
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
+        <p className="mb-1 text-xs uppercase tracking-[0.18em] text-slate-500">Section</p>
+        <p className="text-sm font-semibold text-white">{definition.label}</p>
+        <div className="mt-3 flex gap-2">
+          <button
+            className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/8 disabled:opacity-30"
+            disabled={idx === 0}
+            onClick={() => onSectionMove(section.id, "up")}
+            type="button"
+          >
+            Move up
+          </button>
+          <button
+            className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/8 disabled:opacity-30"
+            disabled={idx === allSections.length - 1}
+            onClick={() => onSectionMove(section.id, "down")}
+            type="button"
+          >
+            Move down
+          </button>
+        </div>
+      </div>
+
+      <InspectorFields
+        fields={definition.inspectorFields}
+        values={props}
+        onChange={(key, value) => onSectionChange(section.id, { ...section.props, [key]: value })}
+      />
+
+      <button
+        className="w-full rounded-2xl border border-rose-400/20 bg-rose-500/8 px-4 py-2.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/14"
+        onClick={() => onSectionDelete(section.id)}
+        type="button"
+      >
+        Delete section
+      </button>
+    </div>
   );
 }
 
-function ExternalIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M13 5h6v6M10 14 19 5M19 13v5.25A1.75 1.75 0 0 1 17.25 20H5.75A1.75 1.75 0 0 1 4 18.25V6.75A1.75 1.75 0 0 1 5.75 5H11" />
-    </svg>
-  );
-}
+// ─── Main component ───────────────────────────────────────────────────────────
 
-function TrashIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 6.75h15M9.75 3.75h4.5m-7.5 3 1 11.25A1.75 1.75 0 0 0 9.49 20h5.02a1.75 1.75 0 0 0 1.74-1.5l1-11.25" />
-    </svg>
-  );
-}
-
-function LogoutIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 8.25 19.5 12l-3.75 3.75M10.5 12h9M10 4H6.75A1.75 1.75 0 0 0 5 5.75v12.5A1.75 1.75 0 0 0 6.75 20H10" />
-    </svg>
-  );
-}
-
-export function AdminApp({
-  initialPages,
-  initialWorkspace,
-}: AdminAppProps) {
+export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   const router = useRouter();
   const viewportRef = useRef<HTMLDivElement>(null);
   const interactionRef = useRef<InteractionState>(null);
   const skipInitialWorkspaceSyncRef = useRef(true);
+  const loadingPageSourcesRef = useRef<Record<string, boolean>>({});
+  const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
   const [pages, setPages] = useState<PageSummary[]>(sortPages(initialPages));
   const [workspace, setWorkspace] = useState<EditorWorkspaceDocument>(initialWorkspace);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(
@@ -342,578 +684,589 @@ export function AdminApp({
   const [titleDraft, setTitleDraft] = useState("");
   const [slugDraft, setSlugDraft] = useState("");
   const [isBusy, setIsBusy] = useState(false);
-  const [workspaceSyncState, setWorkspaceSyncState] = useState<
-    "saved" | "saving" | "error"
-  >("saved");
+  const [workspaceSyncState, setWorkspaceSyncState] = useState<"saved" | "saving" | "error">("saved");
   const [notice, setNotice] = useState<Notice>(null);
-  const [viewportSize, setViewportSize] = useState<ViewportSize>({
-    width: 1600,
-    height: 900,
-  });
+  const [viewportSize, setViewportSize] = useState<ViewportSize>({ width: 1600, height: 900 });
+
+  // Page source state
+  const [pageSources, setPageSources] = useState<Record<string, CanvasPageSource>>({});
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
+
+  // Section library
+  const [sectionLibraryOpen, setSectionLibraryOpen] = useState(false);
+  const [sectionInsertPosition, setSectionInsertPosition] = useState<"above" | "below" | "end">("end");
+  const [isLeftPanelCollapsed, setIsLeftPanelCollapsed] = useState(false);
+  const [isInspectorCollapsed, setIsInspectorCollapsed] = useState(false);
+  const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
 
   const effectiveTool = spacePanning ? "hand" : activeTool;
 
-  const pagesById = useMemo(
-    () => new Map(pages.map((page) => [page.id, page])),
-    [pages],
-  );
+  const pagesById = useMemo(() => new Map(pages.map((p) => [p.id, p])), [pages]);
   const selectedPage = selectedPageId ? pagesById.get(selectedPageId) ?? null : null;
 
   const frameIds = useMemo(() => {
     return [...workspace.pageOrder]
-      .filter((pageId) => pagesById.has(pageId) && workspace.frames[pageId])
-      .sort(
-        (left, right) =>
-          workspace.frames[left].zIndex - workspace.frames[right].zIndex,
-      );
+      .filter((pid) => pagesById.has(pid) && workspace.frames[pid])
+      .sort((l, r) => workspace.frames[l].zIndex - workspace.frames[r].zIndex);
   }, [pagesById, workspace.frames, workspace.pageOrder]);
 
+  // Current page source (v3)
+  const currentSource: CanvasPageSource | null = selectedPageId
+    ? pageSources[selectedPageId] ?? null
+    : null;
+
+  const selectedElement = selectedElementId && currentSource
+    ? currentSource.elements.find((el) => el.id === selectedElementId) ?? null
+    : null;
+
+  const selectedSection = selectedSectionId && currentSource
+    ? currentSource.sections.find((s) => s.id === selectedSectionId) ?? null
+    : null;
+
+  // Load page sources for all frames so the workspace behaves like a real canvas.
   useEffect(() => {
-    if (!selectedPage) {
-      setTitleDraft("");
-      setSlugDraft("");
+    const missingPageIds = pages
+      .map((page) => page.id)
+      .filter(
+        (pageId) =>
+          !pageSources[pageId] && !loadingPageSourcesRef.current[pageId],
+      );
+
+    if (!missingPageIds.length) {
       return;
     }
 
+    missingPageIds.forEach((pageId) => {
+      loadingPageSourcesRef.current[pageId] = true;
+
+      fetch(`/api/admin/pages/${pageId}`, { credentials: "same-origin" })
+        .then((response) => response.json())
+        .then((data: { page?: PageDocument }) => {
+          const page = data.page;
+
+          if (!page) {
+            return;
+          }
+
+          setPageSources((prev) => ({
+            ...prev,
+            [pageId]: toV3Source(page.source),
+          }));
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          delete loadingPageSourcesRef.current[pageId];
+        });
+    });
+  }, [pageSources, pages]);
+
+  // ─── Sync page title/slug draft ──────────────────────────────────────────────
+  useEffect(() => {
+    if (!selectedPage) { setTitleDraft(""); setSlugDraft(""); return; }
     setTitleDraft(selectedPage.title);
     setSlugDraft(selectedPage.slug);
   }, [selectedPage]);
 
+  // ─── Viewport resize ─────────────────────────────────────────────────────────
   useEffect(() => {
-    const element = viewportRef.current;
-
-    if (!element) {
-      return;
-    }
-
-    const observer = new ResizeObserver((entries) => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const obs = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
-
-      if (!rect) {
-        return;
-      }
-
-      setViewportSize({
-        width: rect.width,
-        height: rect.height,
-      });
+      if (rect) setViewportSize({ width: rect.width, height: rect.height });
     });
-
-    observer.observe(element);
-
-    return () => observer.disconnect();
+    obs.observe(el);
+    return () => obs.disconnect();
   }, []);
 
+  // ─── Space pan shortcut ──────────────────────────────────────────────────────
   useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.code === "Space" && !isTypingTarget(event.target)) {
-        event.preventDefault();
-        setSpacePanning(true);
+    function down(e: KeyboardEvent) {
+      if (e.code === "Space" && !isTypingTarget(e.target)) { e.preventDefault(); setSpacePanning(true); }
+      // Tool shortcuts
+      if (isTypingTarget(e.target)) return;
+      if (e.key === "v" || e.key === "V") setActiveTool("select");
+      if (e.key === "h" || e.key === "H") setActiveTool("hand");
+      if (e.key === "r" || e.key === "R") setActiveTool("rectangle");
+      if (e.key === "t" || e.key === "T") setActiveTool("text");
+      if (e.key === "i" || e.key === "I") setActiveTool("image");
+      if (e.key === "b" || e.key === "B") setActiveTool("button");
+      if (e.key === "=" || e.key === "+") { e.preventDefault(); zoomBy(1.2); }
+      if (e.key === "-") { e.preventDefault(); zoomBy(1 / 1.2); }
+      if (e.key === "0") { e.preventDefault(); fitAllPages(); }
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedElementId && !isTypingTarget(e.target)) {
+        deleteSelectedElement();
       }
     }
+    function up(e: KeyboardEvent) { if (e.code === "Space") setSpacePanning(false); }
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, [selectedElementId, selectedPageId, viewportSize.width, viewportSize.height, workspace.camera.zoom]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    function handleKeyUp(event: KeyboardEvent) {
-      if (event.code === "Space") {
-        setSpacePanning(false);
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
-
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
-    };
-  }, []);
-
+  // ─── Workspace auto-save ─────────────────────────────────────────────────────
   useEffect(() => {
-    function handleMessage(event: MessageEvent) {
-      if (event.origin !== window.location.origin) {
-        return;
-      }
-
-      const payload = event.data as
-        | {
-            type?: string;
-            pageId?: string;
-            height?: number;
-          }
-        | undefined;
-
-      if (
-        payload?.type !== "cms-frame-height" ||
-        typeof payload.pageId !== "string" ||
-        typeof payload.height !== "number" ||
-        !Number.isFinite(payload.height)
-      ) {
-        return;
-      }
-
-      const pageId = payload.pageId;
-      const reportedHeight = payload.height;
-
-      setWorkspace((current) => {
-        const frame = current.frames[pageId];
-
-        if (!frame) {
-          return current;
-        }
-
-        const nextHeight = Math.max(
-          DEFAULT_FRAME_HEIGHT,
-          Math.ceil(reportedHeight),
-        );
-
-        if (Math.abs(frame.height - nextHeight) < 2) {
-          return current;
-        }
-
-        return {
-          ...current,
-          frames: {
-            ...current.frames,
-            [pageId]: {
-              ...frame,
-              height: nextHeight,
-            },
-          },
-        };
-      });
-    }
-
-    window.addEventListener("message", handleMessage);
-
-    return () => window.removeEventListener("message", handleMessage);
-  }, []);
-
-  useEffect(() => {
-    if (skipInitialWorkspaceSyncRef.current) {
-      skipInitialWorkspaceSyncRef.current = false;
-      return;
-    }
-
-    const timeout = window.setTimeout(async () => {
+    if (skipInitialWorkspaceSyncRef.current) { skipInitialWorkspaceSyncRef.current = false; return; }
+    const timer = window.setTimeout(async () => {
       setWorkspaceSyncState("saving");
-
       try {
-        const response = await fetch("/api/admin/editor/workspace", {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          credentials: "same-origin",
-          body: JSON.stringify({ workspace }),
+        const r = await fetch("/api/admin/editor/workspace", {
+          method: "PATCH", headers: { "Content-Type": "application/json" },
+          credentials: "same-origin", body: JSON.stringify({ workspace }),
         });
-
-        if (!response.ok) {
-          throw new Error("Could not save the editor workspace.");
-        }
-
+        if (!r.ok) throw new Error();
         setWorkspaceSyncState("saved");
-      } catch {
-        setWorkspaceSyncState("error");
-      }
+      } catch { setWorkspaceSyncState("error"); }
     }, 320);
-
-    return () => window.clearTimeout(timeout);
+    return () => window.clearTimeout(timer);
   }, [workspace]);
 
+  // ─── Notice auto-dismiss ─────────────────────────────────────────────────────
   useEffect(() => {
-    if (!notice) {
-      return;
-    }
-
-    const timeout = window.setTimeout(() => {
-      setNotice((current) => (current === notice ? null : current));
-    }, 3600);
-
-    return () => window.clearTimeout(timeout);
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice((c) => (c === notice ? null : c)), 3600);
+    return () => window.clearTimeout(t);
   }, [notice]);
 
+  // ─── Page source save ─────────────────────────────────────────────────────────
+  const scheduleSourceSave = useCallback((pageId: string, source: CanvasPageSource) => {
+    if (saveTimers.current[pageId]) clearTimeout(saveTimers.current[pageId]);
+    saveTimers.current[pageId] = setTimeout(async () => {
+      try {
+        await fetch(`/api/admin/pages/${pageId}/content`, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          credentials: "same-origin", body: JSON.stringify({ source }),
+        });
+      } catch { /* ignore */ }
+    }, 800);
+  }, []);
+
+  const updatePageSource = useCallback((pageId: string, updater: (s: CanvasPageSource) => CanvasPageSource) => {
+    setPageSources((prev) => {
+      const current = prev[pageId];
+      if (!current) return prev;
+      const next = updater(current);
+      scheduleSourceSave(pageId, next);
+      return { ...prev, [pageId]: next };
+    });
+  }, [scheduleSourceSave]);
+
+  // ─── Element operations ──────────────────────────────────────────────────────
+  function handleElementSelect(elementId: string | null) {
+    setSelectedElementId(elementId);
+    if (elementId) setSelectedSectionId(null);
+  }
+
+  function handleSectionSelect(sectionId: string | null) {
+    setSelectedSectionId(sectionId);
+    if (sectionId) setSelectedElementId(null);
+  }
+
+  const handleElementChange = useCallback((pageId: string, elementId: string, updates: Partial<FreeElement>) => {
+    updatePageSource(pageId, (s) => ({
+      ...s,
+      elements: s.elements.map((el) =>
+        el.id === elementId ? { ...el, ...updates } as FreeElement : el,
+      ),
+    }));
+  }, [updatePageSource]);
+
+  const handleElementCreate = useCallback((pageId: string, element: FreeElement) => {
+    updatePageSource(pageId, (s) => ({
+      ...s,
+      elements: [
+        ...s.elements,
+        { ...element, zIndex: Math.max(0, ...s.elements.map((e) => e.zIndex)) + 1 },
+      ],
+    }));
+    // Switch back to select after drawing
+    setActiveTool("select");
+  }, [updatePageSource]);
+
+  function deleteSelectedElement() {
+    if (!selectedPageId || !selectedElementId) return;
+    updatePageSource(selectedPageId, (s) => ({
+      ...s,
+      elements: s.elements.filter((el) => el.id !== selectedElementId),
+    }));
+    setSelectedElementId(null);
+  }
+
+  // ─── Section operations ──────────────────────────────────────────────────────
+  function handleSectionChange(sectionId: string, props: Record<string, unknown>) {
+    if (!selectedPageId) return;
+    updatePageSource(selectedPageId, (s) => ({
+      ...s,
+      sections: s.sections.map((sec) =>
+        sec.id === sectionId ? { ...sec, props } : sec,
+      ),
+    }));
+  }
+
+  function handleSectionDelete(sectionId: string) {
+    if (!selectedPageId) return;
+    updatePageSource(selectedPageId, (s) => ({
+      ...s,
+      sections: s.sections.filter((sec) => sec.id !== sectionId),
+    }));
+    if (selectedSectionId === sectionId) setSelectedSectionId(null);
+  }
+
+  function handleSectionMove(sectionId: string, dir: "up" | "down") {
+    if (!selectedPageId) return;
+    updatePageSource(selectedPageId, (s) => {
+      const idx = s.sections.findIndex((sec) => sec.id === sectionId);
+      if (idx === -1) return s;
+      const next = [...s.sections];
+      const swap = dir === "up" ? idx - 1 : idx + 1;
+      if (swap < 0 || swap >= next.length) return s;
+      [next[idx], next[swap]] = [next[swap], next[idx]];
+      return { ...s, sections: next };
+    });
+  }
+
+  function insertSection(type: SectionTypeId, position: "above" | "below" | "end") {
+    if (!selectedPageId) return;
+    const section = createSectionInstance(type);
+    updatePageSource(selectedPageId, (s) => {
+      const idx = s.sections.findIndex((sec) => sec.id === selectedSectionId);
+      let nextSections: PageSectionInstance[];
+      if (position === "end" || idx === -1) {
+        nextSections = [...s.sections, section];
+      } else if (position === "above") {
+        nextSections = [...s.sections.slice(0, idx), section, ...s.sections.slice(idx)];
+      } else {
+        nextSections = [...s.sections.slice(0, idx + 1), section, ...s.sections.slice(idx + 1)];
+      }
+      return { ...s, sections: nextSections };
+    });
+    setSelectedSectionId(section.id);
+    setSectionLibraryOpen(false);
+  }
+
+  const handleFrameHeightChange = useCallback((pageId: string, height: number) => {
+    setWorkspace((ws) => {
+      const frame = ws.frames[pageId];
+      if (!frame || Math.abs(frame.height - height) < 2) return ws;
+      return { ...ws, frames: { ...ws.frames, [pageId]: { ...frame, height: Math.max(DEFAULT_FRAME_HEIGHT, height) } } };
+    });
+  }, []);
+
+  // ─── Canvas interactions ──────────────────────────────────────────────────────
   function updatePageFromDocument(page: PageDocument) {
     const summary = pageToSummary(page);
-
-    setPages((current) => upsertPage(current, summary));
-
-    if (selectedPageId === page.id) {
-      setTitleDraft(page.title);
-      setSlugDraft(page.slug);
-    }
+    setPages((c) => upsertPage(c, summary));
+    if (selectedPageId === page.id) { setTitleDraft(page.title); setSlugDraft(page.slug); }
   }
 
   function selectFrame(pageId: string) {
     setSelectedPageId(pageId);
-    setWorkspace((current) => bringFrameToFront(current, pageId));
+    setSelectedElementId(null);
+    setSelectedSectionId(null);
+    setWorkspace((ws) => bringFrameToFront(ws, pageId));
   }
 
-  function beginPan(event: React.PointerEvent<HTMLDivElement>) {
+  function beginPan(event: React.PointerEvent<HTMLElement>) {
     interactionRef.current = {
-      type: "pan",
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      startCameraX: workspace.camera.x,
-      startCameraY: workspace.camera.y,
+      type: "pan", pointerId: event.pointerId,
+      startClientX: event.clientX, startClientY: event.clientY,
+      startCameraX: workspace.camera.x, startCameraY: workspace.camera.y,
     };
-
     viewportRef.current?.setPointerCapture(event.pointerId);
   }
 
-  function beginFrameDrag(
-    event: React.PointerEvent<HTMLDivElement>,
-    pageId: string,
-  ) {
-    if (effectiveTool === "hand") {
-      beginPan(event);
-      return;
-    }
-
+  function beginFrameDrag(event: React.PointerEvent<HTMLElement>, pageId: string) {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.closest('[data-frame-action="true"]')) return;
+    if (effectiveTool === "hand") { beginPan(event); return; }
     const frame = workspace.frames[pageId];
-
-    if (!frame) {
-      return;
-    }
-
+    if (!frame) return;
     setSelectedPageId(pageId);
-    setWorkspace((current) => bringFrameToFront(current, pageId));
+    setWorkspace((ws) => bringFrameToFront(ws, pageId));
     interactionRef.current = {
-      type: "drag-frame",
-      frameId: pageId,
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      startFrameX: frame.x,
-      startFrameY: frame.y,
-      zoom: workspace.camera.zoom,
+      type: "drag-frame", frameId: pageId, pointerId: event.pointerId,
+      startClientX: event.clientX, startClientY: event.clientY,
+      startFrameX: frame.x, startFrameY: frame.y, zoom: workspace.camera.zoom,
     };
-
     viewportRef.current?.setPointerCapture(event.pointerId);
   }
 
   function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    const interaction = interactionRef.current;
-
-    if (!interaction || interaction.pointerId !== event.pointerId) {
-      return;
-    }
-
-    if (interaction.type === "pan") {
-      const deltaX = event.clientX - interaction.startClientX;
-      const deltaY = event.clientY - interaction.startClientY;
-
-      setWorkspace((current) => ({
-        ...current,
-        camera: {
-          ...current.camera,
-          x: interaction.startCameraX + deltaX,
-          y: interaction.startCameraY + deltaY,
+    const ia = interactionRef.current;
+    if (!ia || ia.pointerId !== event.pointerId) return;
+    if (ia.type === "pan") {
+      setWorkspace((ws) => ({
+        ...ws, camera: {
+          ...ws.camera,
+          x: ia.startCameraX + (event.clientX - ia.startClientX),
+          y: ia.startCameraY + (event.clientY - ia.startClientY),
         },
       }));
-      return;
-    }
-
-    const deltaX = (event.clientX - interaction.startClientX) / interaction.zoom;
-    const deltaY = (event.clientY - interaction.startClientY) / interaction.zoom;
-
-    setWorkspace((current) => ({
-      ...current,
-      frames: {
-        ...current.frames,
-        [interaction.frameId]: {
-          ...current.frames[interaction.frameId],
-          x: interaction.startFrameX + deltaX,
-          y: interaction.startFrameY + deltaY,
+    } else {
+      const dx = (event.clientX - ia.startClientX) / ia.zoom;
+      const dy = (event.clientY - ia.startClientY) / ia.zoom;
+      setWorkspace((ws) => ({
+        ...ws, frames: {
+          ...ws.frames,
+          [ia.frameId]: { ...ws.frames[ia.frameId], x: ia.startFrameX + dx, y: ia.startFrameY + dy },
         },
-      },
-    }));
+      }));
+    }
   }
 
   function clearInteraction(event: React.PointerEvent<HTMLDivElement>) {
-    if (
-      interactionRef.current &&
-      viewportRef.current?.hasPointerCapture(event.pointerId)
-    ) {
+    if (interactionRef.current && viewportRef.current?.hasPointerCapture(event.pointerId)) {
       viewportRef.current.releasePointerCapture(event.pointerId);
     }
-
     interactionRef.current = null;
   }
 
   function handleCanvasPointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    if (event.target !== event.currentTarget) {
-      return;
-    }
-
+    if (event.target !== event.currentTarget) return;
     setSelectedPageId(null);
-
-    if (effectiveTool === "hand") {
-      beginPan(event);
-    }
+    setSelectedElementId(null);
+    setSelectedSectionId(null);
+    if (effectiveTool === "hand") beginPan(event);
   }
 
   function handleWheel(event: React.WheelEvent<HTMLDivElement>) {
     event.preventDefault();
-
     const bounds = event.currentTarget.getBoundingClientRect();
-    const pointerX = event.clientX - bounds.left;
-    const pointerY = event.clientY - bounds.top;
+    const px = event.clientX - bounds.left;
+    const py = event.clientY - bounds.top;
+    setWorkspace((ws) => {
+      const nz = clampZoom(ws.camera.zoom * Math.exp(-event.deltaY * 0.0015));
+      const wx = (px - ws.camera.x) / ws.camera.zoom;
+      const wy = (py - ws.camera.y) / ws.camera.zoom;
+      return { ...ws, camera: { x: px - wx * nz, y: py - wy * nz, zoom: nz } };
+    });
+  }
 
-    setWorkspace((current) => {
-      const nextZoom = clampZoom(
-        current.camera.zoom * Math.exp(-event.deltaY * 0.0015),
-      );
-      const worldX = (pointerX - current.camera.x) / current.camera.zoom;
-      const worldY = (pointerY - current.camera.y) / current.camera.zoom;
+  // ─── Page CRUD ────────────────────────────────────────────────────────────────
+  async function createPage() {
+    setIsBusy(true); setNotice(null);
+    try {
+      const r = await fetch("/api/admin/pages", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        credentials: "same-origin", body: JSON.stringify({}),
+      });
+      const payload = await readJson<{ page?: PageDocument; error?: string }>(r);
+      if (!r.ok || !payload?.page) throw new Error(payload?.error ?? "Could not create a page.");
+      const summary = pageToSummary(payload.page);
+      setPages((c) => upsertPage(c, summary));
+      setSelectedPageId(summary.id);
+      setPageSources((prev) => ({ ...prev, [summary.id]: toV3Source(payload.page!.source) }));
+      setWorkspace((ws) => ({
+        ...ws,
+        frames: { ...ws.frames, [summary.id]: createFrameAtViewport(ws, viewportSize) },
+        pageOrder: [...ws.pageOrder, summary.id],
+      }));
+      setNotice({ kind: "success", message: "New page created." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not create a page." });
+    } finally { setIsBusy(false); }
+  }
+
+  async function savePageDetails() {
+    if (!selectedPage) return;
+    setIsBusy(true); setNotice(null);
+    try {
+      const r = await fetch(`/api/admin/pages/${selectedPage.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        credentials: "same-origin", body: JSON.stringify({ title: titleDraft, slug: slugDraft }),
+      });
+      const payload = await readJson<{ page?: PageDocument; error?: string }>(r);
+      if (!r.ok || !payload?.page) throw new Error(payload?.error ?? "Could not save page details.");
+      updatePageFromDocument(payload.page);
+      setNotice({ kind: "success", message: "Page details saved." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not save page details." });
+    } finally { setIsBusy(false); }
+  }
+
+  async function changePageStatus(targetStatus: "published" | "draft") {
+    if (!selectedPage) return;
+    setIsBusy(true); setNotice(null);
+    try {
+      const r = await fetch(`/api/admin/pages/${selectedPage.id}/${targetStatus === "published" ? "publish" : "unpublish"}`, {
+        method: "POST", credentials: "same-origin",
+      });
+      const payload = await readJson<{ page?: PageDocument; error?: string }>(r);
+      if (!r.ok || !payload?.page) throw new Error(payload?.error ?? "Could not change page status.");
+      updatePageFromDocument(payload.page);
+      setNotice({ kind: "success", message: targetStatus === "published" ? "Page is now live." : "Page moved to draft." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not change page status." });
+    } finally { setIsBusy(false); }
+  }
+
+  async function deletePage() {
+    if (!selectedPage) return;
+    if (!window.confirm(`Delete "${selectedPage.title}"?`)) return;
+    setIsBusy(true); setNotice(null);
+    try {
+      const r = await fetch(`/api/admin/pages/${selectedPage.id}`, { method: "DELETE", credentials: "same-origin" });
+      const payload = await readJson<{ success?: boolean; error?: string }>(r);
+      if (!r.ok || !payload?.success) throw new Error(payload?.error ?? "Could not delete the page.");
+      const remaining = pages.filter((p) => p.id !== selectedPage.id);
+      setPages(remaining);
+      setWorkspace((ws) => removeFrameFromWorkspace(ws, selectedPage.id));
+      setSelectedPageId(remaining[0]?.id ?? null);
+      setSelectedElementId(null);
+      setSelectedSectionId(null);
+      setNotice({ kind: "success", message: "Page deleted." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not delete the page." });
+    } finally { setIsBusy(false); }
+  }
+
+  async function logout() {
+    setIsBusy(true);
+    try {
+      await fetch("/api/admin/auth/logout", { method: "POST", credentials: "same-origin" });
+    } finally { router.push("/admin/login"); router.refresh(); }
+  }
+
+  const activePath = slugToPath(slugDraft || selectedPage?.slug || "home");
+  const pageDetailsDirty = !!selectedPage && (titleDraft.trim() !== selectedPage.title || slugDraft.trim() !== selectedPage.slug);
+  const canvasBackground = createCanvasBackground(workspace.camera);
+
+  const TOOL_BUTTONS: { id: EditorCanvasTool; label: string; icon: string; key: string }[] = [
+    { id: "select", label: "Select", icon: ICONS.cursor, key: "V" },
+    { id: "hand", label: "Hand", icon: ICONS.hand, key: "H" },
+    { id: "rectangle", label: "Rectangle", icon: ICONS.rect, key: "R" },
+    { id: "text", label: "Text", icon: ICONS.text, key: "T" },
+    { id: "image", label: "Image", icon: ICONS.image, key: "I" },
+    { id: "button", label: "Button", icon: ICONS.button, key: "B" },
+  ];
+
+  function zoomCamera(
+    nextZoom: number,
+    anchor = { x: viewportSize.width / 2, y: viewportSize.height / 2 },
+  ) {
+    setWorkspace((ws) => {
+      const zoom = clampZoom(nextZoom);
+      const wx = (anchor.x - ws.camera.x) / ws.camera.zoom;
+      const wy = (anchor.y - ws.camera.y) / ws.camera.zoom;
 
       return {
-        ...current,
+        ...ws,
         camera: {
-          x: pointerX - worldX * nextZoom,
-          y: pointerY - worldY * nextZoom,
+          x: anchor.x - wx * zoom,
+          y: anchor.y - wy * zoom,
+          zoom,
+        },
+      };
+    });
+  }
+
+  function zoomBy(multiplier: number) {
+    zoomCamera(workspace.camera.zoom * multiplier);
+  }
+
+  function fitAllPages() {
+    setWorkspace((ws) => {
+      const bounds = getWorkspaceBounds(ws);
+
+      if (!bounds || viewportSize.width <= 0 || viewportSize.height <= 0) {
+        return ws;
+      }
+
+      const padding = 160;
+      const availableWidth = Math.max(320, viewportSize.width - padding * 2);
+      const availableHeight = Math.max(220, viewportSize.height - padding * 2);
+      const nextZoom = clampZoom(
+        Math.min(
+          availableWidth / Math.max(bounds.width, 1),
+          availableHeight / Math.max(bounds.height, 1),
+        ),
+      );
+
+      return {
+        ...ws,
+        camera: {
+          x: viewportSize.width / 2 - (bounds.left + bounds.width / 2) * nextZoom,
+          y: viewportSize.height / 2 - (bounds.top + bounds.height / 2) * nextZoom,
           zoom: nextZoom,
         },
       };
     });
   }
 
-  async function createPage() {
-    setIsBusy(true);
-    setNotice(null);
+  function tidyPageFrames() {
+    setWorkspace((ws) => {
+      const nextFrames = { ...ws.frames };
 
-    try {
-      const response = await fetch("/api/admin/pages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "same-origin",
-        body: JSON.stringify({}),
+      ws.pageOrder.forEach((pageId, index) => {
+        const existing = ws.frames[pageId];
+        if (!existing) return;
+
+        const fresh = createTidyFrameLayout(index);
+        nextFrames[pageId] = {
+          ...existing,
+          x: fresh.x,
+          y: fresh.y,
+          zIndex: index + 1,
+        };
       });
-      const payload = await readJson<{ page?: PageDocument; error?: string }>(response);
 
-      if (!response.ok || !payload?.page) {
-        throw new Error(payload?.error ?? "Could not create a page.");
-      }
-
-      const summary = pageToSummary(payload.page);
-
-      setPages((current) => upsertPage(current, summary));
-      setSelectedPageId(summary.id);
-      setWorkspace((current) => ({
-        ...current,
-        frames: {
-          ...current.frames,
-          [summary.id]: createFrameAtViewport(current, viewportSize),
-        },
-        pageOrder: [...current.pageOrder, summary.id],
-      }));
-      setNotice({
-        kind: "success",
-        message: "New page created and placed on the canvas.",
-      });
-    } catch (error) {
-      setNotice({
-        kind: "error",
-        message:
-          error instanceof Error ? error.message : "Could not create a page.",
-      });
-    } finally {
-      setIsBusy(false);
-    }
+      return {
+        ...ws,
+        frames: nextFrames,
+      };
+    });
   }
 
-  async function savePageDetails() {
-    if (!selectedPage) {
-      return;
-    }
-
-    setIsBusy(true);
-    setNotice(null);
-
-    try {
-      const response = await fetch(`/api/admin/pages/${selectedPage.id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          title: titleDraft,
-          slug: slugDraft,
-        }),
-      });
-      const payload = await readJson<{ page?: PageDocument; error?: string }>(response);
-
-      if (!response.ok || !payload?.page) {
-        throw new Error(payload?.error ?? "Could not save page details.");
-      }
-
-      updatePageFromDocument(payload.page);
-      setNotice({
-        kind: "success",
-        message: "Page details saved.",
-      });
-    } catch (error) {
-      setNotice({
-        kind: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Could not save page details.",
-      });
-    } finally {
-      setIsBusy(false);
-    }
-  }
-
-  async function changePageStatus(targetStatus: "published" | "draft") {
-    if (!selectedPage) {
-      return;
-    }
-
-    setIsBusy(true);
-    setNotice(null);
-
-    try {
-      const response = await fetch(
-        `/api/admin/pages/${selectedPage.id}/${targetStatus === "published" ? "publish" : "unpublish"}`,
-        {
-          method: "POST",
-          credentials: "same-origin",
-        },
-      );
-      const payload = await readJson<{ page?: PageDocument; error?: string }>(response);
-
-      if (!response.ok || !payload?.page) {
-        throw new Error(
-          payload?.error ??
-            `Could not ${targetStatus === "published" ? "publish" : "move"} the page.`,
-        );
-      }
-
-      updatePageFromDocument(payload.page);
-      setNotice({
-        kind: "success",
-        message:
-          targetStatus === "published"
-            ? "Page is now live."
-            : "Page moved back to draft.",
-      });
-    } catch (error) {
-      setNotice({
-        kind: "error",
-        message:
-          error instanceof Error ? error.message : "Could not change page status.",
-      });
-    } finally {
-      setIsBusy(false);
-    }
-  }
-
-  async function deletePage() {
-    if (!selectedPage) {
-      return;
-    }
-
-    const shouldDelete = window.confirm(
-      `Delete "${selectedPage.title}" from the site and canvas?`,
-    );
-
-    if (!shouldDelete) {
-      return;
-    }
-
-    setIsBusy(true);
-    setNotice(null);
-
-    try {
-      const response = await fetch(`/api/admin/pages/${selectedPage.id}`, {
-        method: "DELETE",
-        credentials: "same-origin",
-      });
-      const payload = await readJson<{ success?: boolean; error?: string }>(response);
-
-      if (!response.ok || !payload?.success) {
-        throw new Error(payload?.error ?? "Could not delete the page.");
-      }
-
-      const remainingPages = pages.filter((page) => page.id !== selectedPage.id);
-
-      setPages(remainingPages);
-      setWorkspace((current) => removeFrameFromWorkspace(current, selectedPage.id));
-      setSelectedPageId(remainingPages[0]?.id ?? null);
-      setNotice({
-        kind: "success",
-        message: "Page deleted.",
-      });
-    } catch (error) {
-      setNotice({
-        kind: "error",
-        message: error instanceof Error ? error.message : "Could not delete the page.",
-      });
-    } finally {
-      setIsBusy(false);
-    }
-  }
-
-  async function logout() {
-    setIsBusy(true);
-
-    try {
-      await fetch("/api/admin/auth/logout", {
-        method: "POST",
-        credentials: "same-origin",
-      });
-    } finally {
-      router.push("/admin/login");
-      router.refresh();
-    }
-  }
-
-  const activePath = slugToPath(slugDraft || selectedPage?.slug || "home");
-  const pageDetailsDirty =
-    !!selectedPage &&
-    (titleDraft.trim() !== selectedPage.title || slugDraft.trim() !== selectedPage.slug);
-
-  const canvasBackground = createCanvasBackground(workspace.camera);
+  const layoutColumns = `72px ${isLeftPanelCollapsed ? "0px" : "320px"} minmax(0,1fr) ${isInspectorCollapsed ? "0px" : "340px"}`;
 
   return (
     <div className="relative h-screen overflow-hidden bg-[#202124] text-slate-100">
-      <div className="grid h-full grid-cols-[72px_320px_minmax(0,1fr)_340px]">
+      <div className="grid h-full min-h-0 transition-[grid-template-columns] duration-200" style={{ gridTemplateColumns: layoutColumns }}>
+
+        {/* ── Left icon rail ── */}
         <aside className="flex h-full flex-col items-center border-r border-white/8 bg-[#242526] py-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/5 text-white">
-            <PagesIcon className="h-6 w-6" />
+          <div className="flex flex-col items-center gap-3">
+            <button
+              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/5 text-white transition hover:bg-white/10"
+              onClick={() => setIsLeftPanelCollapsed((current) => !current)}
+              title={isLeftPanelCollapsed ? "Show left panel" : "Hide left panel"}
+              type="button"
+            >
+              <Icon
+                className={cn(
+                  "h-5 w-5 transition-transform",
+                  isLeftPanelCollapsed ? "rotate-90" : "-rotate-90",
+                )}
+                d={ICONS.chevronUp}
+              />
+            </button>
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/5 text-white">
+              <Icon className="h-6 w-6" d={ICONS.pages} />
+            </div>
           </div>
-
           <div className="mt-8 flex flex-col gap-3">
-            {[
-              { id: "pages", label: "Pages", icon: PagesIcon },
-              { id: "layers", label: "Layers", icon: LayersIcon },
-              { id: "assets", label: "Assets", icon: AssetsIcon },
-            ].map((entry) => {
-              const Icon = entry.icon;
-              const active = leftPanelTab === entry.id;
-
+            {(["pages", "layers", "assets"] as EditorLeftPanelTab[]).map((id) => {
+              const iconD = id === "pages" ? ICONS.pages : id === "layers" ? ICONS.layers : ICONS.assets;
               return (
                 <button
-                  key={entry.id}
+                  key={id}
                   className={cn(
                     "flex w-14 flex-col items-center gap-1 rounded-2xl px-2 py-3 text-[11px] font-medium transition",
-                    active
-                      ? "bg-[#4b6cb7] text-white shadow-[0_18px_50px_rgba(32,87,172,0.35)]"
-                      : "text-slate-400 hover:bg-white/5 hover:text-slate-200",
+                    leftPanelTab === id ? "bg-[#4b6cb7] text-white shadow-[0_18px_50px_rgba(32,87,172,0.35)]" : "text-slate-400 hover:bg-white/5 hover:text-slate-200",
                   )}
-                  onClick={() => setLeftPanelTab(entry.id as EditorLeftPanelTab)}
+                  onClick={() => {
+                    setLeftPanelTab(id);
+                    setIsLeftPanelCollapsed(false);
+                  }}
                   type="button"
                 >
-                  <Icon className="h-5 w-5" />
-                  <span>{entry.label}</span>
+                  <Icon className="h-5 w-5" d={iconD} />
+                  <span className="capitalize">{id}</span>
                 </button>
               );
             })}
           </div>
-
           <div className="mt-auto flex flex-col items-center gap-3">
             <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] text-slate-300">
               {(workspace.camera.zoom * 100).toFixed(0)}%
@@ -924,124 +1277,167 @@ export function AdminApp({
               onClick={() => void logout()}
               type="button"
             >
-              <LogoutIcon className="h-5 w-5" />
+              <Icon className="h-5 w-5" d={ICONS.logout} />
             </button>
           </div>
         </aside>
 
-        <aside className="flex h-full flex-col border-r border-white/8 bg-[#2a2b2d]">
+        {/* ── Left panel ── */}
+        <aside
+          className={cn(
+            "flex h-full min-h-0 flex-col overflow-hidden bg-[#2a2b2d] transition-opacity duration-200",
+            isLeftPanelCollapsed
+              ? "pointer-events-none border-r border-transparent opacity-0"
+              : "border-r border-white/8 opacity-100",
+          )}
+        >
           <div className="border-b border-white/8 px-5 pb-4 pt-5">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xl font-semibold tracking-tight text-white">
-                  Site canvas
-                </p>
-                <p className="mt-1 text-sm text-slate-400">
-                  Real pages arranged in one shared workspace.
-                </p>
+                <p className="text-xl font-semibold tracking-tight text-white">Site canvas</p>
+                <p className="mt-1 text-sm text-slate-400">Pages arranged in one workspace.</p>
               </div>
-              <button
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-200 transition hover:border-white/20 hover:bg-white/8 disabled:opacity-50"
-                disabled={isBusy}
-                onClick={() => void createPage()}
-                type="button"
-              >
-                <PlusIcon className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-200 transition hover:border-white/20 hover:bg-white/8"
+                  onClick={() => setIsLeftPanelCollapsed(true)}
+                  title="Hide left panel"
+                  type="button"
+                >
+                  <Icon className="h-4 w-4 -rotate-90" d={ICONS.chevronUp} />
+                </button>
+                <button
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-200 transition hover:border-white/20 hover:bg-white/8 disabled:opacity-50"
+                  disabled={isBusy}
+                  onClick={() => void createPage()}
+                  type="button"
+                >
+                  <Icon className="h-5 w-5" d={ICONS.plus} />
+                </button>
+              </div>
             </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-            {leftPanelTab === "pages" ? (
+            {/* Pages tab */}
+            {leftPanelTab === "pages" && (
               <div className="space-y-3">
                 {sortPages(pages).map((page) => {
-                  const selected = page.id === selectedPageId;
-
+                  const sel = page.id === selectedPageId;
                   return (
                     <button
                       key={page.id}
                       className={cn(
                         "w-full rounded-2xl border px-4 py-3 text-left transition",
-                        selected
-                          ? "border-[#6ea2ff]/60 bg-[#2f4c7a]/45 text-white"
-                          : "border-white/8 bg-white/3 text-slate-200 hover:border-white/16 hover:bg-white/6",
+                        sel ? "border-[#6ea2ff]/60 bg-[#2f4c7a]/45 text-white" : "border-white/8 bg-white/3 text-slate-200 hover:border-white/16 hover:bg-white/6",
                       )}
                       onClick={() => selectFrame(page.id)}
                       type="button"
                     >
                       <div className="flex items-center justify-between gap-3">
                         <span className="truncate text-sm font-medium">{page.title}</span>
-                        <span
-                          className={cn(
-                            "rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]",
-                            page.status === "published"
-                              ? "bg-emerald-500/18 text-emerald-100"
-                              : "bg-slate-700 text-slate-200",
-                          )}
-                        >
+                        <span className={cn("rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]",
+                          page.status === "published" ? "bg-emerald-500/18 text-emerald-100" : "bg-slate-700 text-slate-200")}>
                           {page.status}
                         </span>
                       </div>
-                      <p className="mt-2 truncate text-xs text-slate-400">
-                        {slugToPath(page.slug)}
-                      </p>
+                      <p className="mt-2 truncate text-xs text-slate-400">{slugToPath(page.slug)}</p>
                     </button>
                   );
                 })}
               </div>
-            ) : null}
+            )}
 
-            {leftPanelTab === "layers" ? (
-              <div className="rounded-3xl border border-white/8 bg-white/4 p-5">
-                <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                  Layers
-                </p>
-                <p className="mt-3 text-sm leading-7 text-slate-300">
-                  Step one keeps the canvas focused on page frames and page
-                  metadata. Section layers and deep structure land next.
-                </p>
-                {selectedPage ? (
-                  <div className="mt-5 rounded-2xl border border-white/8 bg-black/15 px-4 py-3 text-sm text-slate-200">
-                    Active frame: {selectedPage.title}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+            {/* Layers tab */}
+            {leftPanelTab === "layers" && (
+              <div className="space-y-2">
+                {!selectedPage ? (
+                  <p className="text-sm text-slate-400">Select a page to see its layers.</p>
+                ) : !currentSource ? (
+                  <p className="text-sm text-slate-400">Loading…</p>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{selectedPage.title}</p>
+                      <button
+                        className="text-xs text-[#68a1ff] hover:text-white"
+                        onClick={() => setSectionLibraryOpen(true)}
+                        type="button"
+                      >
+                        + Section
+                      </button>
+                    </div>
 
-            {leftPanelTab === "assets" ? (
-              <div className="rounded-3xl border border-white/8 bg-white/4 p-5">
-                <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                  Assets
-                </p>
-                <p className="mt-3 text-sm leading-7 text-slate-300">
-                  Assets, uploads, and plugin-powered media panels are reserved
-                  for the next stage of the editor.
-                </p>
+                    {/* Sections */}
+                    {currentSource.sections.map((sec) => {
+                      const def = getSectionDefinition(sec.type);
+                      const isSel = selectedSectionId === sec.id;
+                      return (
+                        <button
+                          key={sec.id}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition",
+                            isSel ? "border-[#4d8dff]/40 bg-[#2a3f65]/40 text-white" : "border-white/8 bg-white/3 text-slate-300 hover:border-white/14 hover:bg-white/5",
+                          )}
+                          onClick={() => { selectFrame(selectedPage.id); handleSectionSelect(sec.id); }}
+                          type="button"
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" d={ICONS.sections} />
+                          <span className="truncate">{def.label}</span>
+                          <span className="ml-auto shrink-0 text-[10px] text-slate-500">{def.category}</span>
+                        </button>
+                      );
+                    })}
+
+                    {/* Free elements */}
+                    {[...currentSource.elements]
+                      .sort((a, b) => b.zIndex - a.zIndex)
+                      .map((el) => {
+                        const isSel = selectedElementId === el.id;
+                        const iconD = el.type === "rectangle" ? ICONS.rect : el.type === "text" ? ICONS.text : el.type === "image" ? ICONS.image : ICONS.button;
+                        return (
+                          <button
+                            key={el.id}
+                            className={cn(
+                              "flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition",
+                              isSel ? "border-[#4d8dff]/40 bg-[#2a3f65]/40 text-white" : "border-white/8 bg-white/3 text-slate-300 hover:border-white/14 hover:bg-white/5",
+                            )}
+                            onClick={() => { selectFrame(selectedPage.id); handleElementSelect(el.id); }}
+                            type="button"
+                          >
+                            <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" d={iconD} />
+                            <span className="truncate">{el.name}</span>
+                            <span className="ml-auto shrink-0 text-[10px] text-slate-500">{elementTypeLabel(el.type)}</span>
+                          </button>
+                        );
+                      })}
+
+                    {currentSource.sections.length === 0 && currentSource.elements.length === 0 && (
+                      <p className="pt-4 text-center text-xs text-slate-500">Empty page. Draw a shape or add a section.</p>
+                    )}
+                  </>
+                )}
               </div>
-            ) : null}
+            )}
+
+            {/* Assets tab */}
+            {leftPanelTab === "assets" && (
+              <div className="rounded-3xl border border-white/8 bg-white/4 p-5">
+                <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Assets</p>
+                <p className="mt-3 text-sm leading-7 text-slate-300">Image upload and media library coming soon.</p>
+              </div>
+            )}
           </div>
         </aside>
 
-        <main className="relative min-w-0 bg-[#f1f1ee]">
+        {/* ── Canvas ── */}
+        <main className="relative min-h-0 min-w-0 overflow-hidden bg-[#f1f1ee]">
+          {/* Status bar */}
           <div className="pointer-events-none absolute left-6 top-6 z-20 flex items-center gap-3">
             <div className="pointer-events-auto rounded-2xl border border-black/8 bg-white/78 px-4 py-3 shadow-[0_24px_70px_rgba(15,23,42,0.12)] backdrop-blur">
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                Workspace
-              </p>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Workspace</p>
               <p className="mt-1 text-sm font-medium text-slate-900">
-                {workspaceSyncState === "saving"
-                  ? "Saving layout..."
-                  : workspaceSyncState === "error"
-                    ? "Layout save failed"
-                    : "Layout saved"}
-              </p>
-            </div>
-            <div className="pointer-events-auto rounded-2xl border border-black/8 bg-white/78 px-4 py-3 shadow-[0_24px_70px_rgba(15,23,42,0.12)] backdrop-blur">
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                Camera
-              </p>
-              <p className="mt-1 text-sm font-medium text-slate-900">
-                {(workspace.camera.zoom * 100).toFixed(0)}% zoom
+                {workspaceSyncState === "saving" ? "Saving…" : workspaceSyncState === "error" ? "Save failed" : "Saved"}
               </p>
             </div>
           </div>
@@ -1050,7 +1446,7 @@ export function AdminApp({
             ref={viewportRef}
             className={cn(
               "relative h-full overflow-hidden",
-              effectiveTool === "hand" ? "cursor-grab" : "cursor-default",
+              effectiveTool === "hand" ? "cursor-grab" : isDrawTool(effectiveTool) ? "cursor-crosshair" : "cursor-default",
             )}
             onPointerCancel={clearInteraction}
             onPointerDown={handleCanvasPointerDown}
@@ -1061,101 +1457,116 @@ export function AdminApp({
           >
             <div
               className="absolute left-0 top-0 origin-top-left"
-              style={{
-                transform: `translate(${workspace.camera.x}px, ${workspace.camera.y}px) scale(${workspace.camera.zoom})`,
-                width: 1,
-                height: 1,
-              }}
+              style={{ transform: `translate(${workspace.camera.x}px,${workspace.camera.y}px) scale(${workspace.camera.zoom})`, width: 1, height: 1 }}
             >
               {frameIds.map((pageId) => {
                 const page = pagesById.get(pageId);
                 const frame = workspace.frames[pageId];
-
-                if (!page || !frame) {
-                  return null;
-                }
-
+                if (!page || !frame) return null;
                 const mounted = shouldMountFrame(frame, workspace.camera, viewportSize);
                 const selected = selectedPageId === page.id;
+                const source = pageSources[pageId];
 
                 return (
                   <div
                     key={page.id}
                     className="absolute"
-                    style={{
-                      left: frame.x,
-                      top: frame.y,
-                      width: frame.width,
-                      zIndex: frame.zIndex,
-                    }}
+                    style={{ left: frame.x, top: frame.y, width: frame.width, zIndex: frame.zIndex }}
                   >
                     <div
                       className={cn(
                         "overflow-hidden rounded-[18px] border bg-[#f7f7f5] shadow-[0_36px_110px_rgba(15,23,42,0.22)] transition",
-                        selected
-                          ? "border-[#4d8dff] ring-2 ring-[#4d8dff]/30"
-                          : "border-black/10",
+                        selected ? "border-[#4d8dff] ring-2 ring-[#4d8dff]/30" : "border-black/10",
                       )}
                       onClick={() => selectFrame(page.id)}
                     >
+                      {/* Frame header */}
                       <div
                         className={cn(
-                          "flex h-14 items-center justify-between border-b px-4",
-                          selected
-                            ? "border-[#4d8dff]/35 bg-[#e9f2ff]"
-                            : "border-black/8 bg-white/80",
+                          "flex h-14 cursor-grab items-center justify-between border-b px-4 active:cursor-grabbing",
+                          selected ? "border-[#4d8dff]/35 bg-[#e9f2ff]" : "border-black/8 bg-white/80",
                         )}
-                        onPointerDown={(event) => beginFrameDrag(event, page.id)}
+                        onPointerDown={(e) => beginFrameDrag(e, page.id)}
                       >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900">
-                            {page.title}
-                          </p>
-                          <p className="truncate text-xs text-slate-500">
-                            {slugToPath(page.slug)}
-                          </p>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <button
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-black/5 hover:text-slate-900"
+                            onPointerDown={(e) => beginFrameDrag(e, page.id)}
+                            type="button"
+                            title="Drag page"
+                          >
+                            <Icon className="h-4 w-4" d={ICONS.move} />
+                          </button>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-900">{page.title}</p>
+                            <p className="truncate text-xs text-slate-500">{slugToPath(page.slug)}</p>
+                          </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span
-                            className={cn(
-                              "rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]",
-                              page.status === "published"
-                                ? "bg-emerald-500/14 text-emerald-800"
-                                : "bg-slate-200 text-slate-700",
-                            )}
-                          >
+                          <span className={cn("rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]",
+                            page.status === "published" ? "bg-emerald-500/14 text-emerald-800" : "bg-slate-200 text-slate-700")}>
                             {page.status}
                           </span>
+                          <button
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition hover:bg-black/5 hover:text-slate-900"
+                            data-frame-action="true"
+                            onClick={(e) => { e.stopPropagation(); setSectionLibraryOpen(true); setSelectedPageId(page.id); }}
+                            type="button"
+                            title="Add section"
+                          >
+                            <Icon className="h-4 w-4" d={ICONS.plus} />
+                          </button>
                           <a
                             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition hover:bg-black/5 hover:text-slate-900"
                             data-frame-action="true"
-                            href={`/admin/frame/${page.id}`}
+                            href={`/${page.slug === "home" ? "" : page.slug}`}
                             rel="noreferrer"
                             target="_blank"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            <ExternalIcon className="h-4 w-4" />
+                            <Icon className="h-4 w-4" d={ICONS.eye} />
                           </a>
                         </div>
                       </div>
 
-                      <div className="relative bg-white" style={{ height: frame.height }}>
-                        {mounted ? (
-                          <iframe
-                            className="pointer-events-none block h-full w-full border-0 bg-white"
-                            src={`/admin/frame/${page.id}`}
-                            title={`${page.title} frame`}
-                          />
-                        ) : (
-                          <div className="flex h-full items-center justify-center bg-[linear-gradient(180deg,#fafaf8,#f0efe9)] px-10 text-center">
+                      {/* Frame content */}
+                      <div className="relative bg-white" style={{ minHeight: frame.height }}>
+                        {!mounted ? (
+                          <div className="flex h-full items-center justify-center bg-[linear-gradient(180deg,#fafaf8,#f0efe9)] px-10 text-center" style={{ height: frame.height }}>
                             <div>
-                              <p className="text-xs uppercase tracking-[0.22em] text-slate-500">
-                                Offscreen preview paused
-                              </p>
-                              <p className="mt-3 text-sm text-slate-700">
-                                Zoom in or bring this frame closer to mount the live page runtime.
-                              </p>
+                              <p className="text-xs uppercase tracking-[0.22em] text-slate-500">Offscreen — paused</p>
+                              <p className="mt-3 text-sm text-slate-700">Zoom in or scroll to this frame to load it.</p>
                             </div>
                           </div>
+                        ) : !source ? (
+                          <div className="flex h-full items-center justify-center" style={{ height: frame.height }}>
+                            <p className="text-xs text-slate-400">Loading…</p>
+                          </div>
+                        ) : (
+                          <CanvasFrame
+                            activeTool={effectiveTool}
+                            pages={pages}
+                            selectedElementId={selectedPageId === pageId ? selectedElementId : null}
+                            selectedSectionId={selectedPageId === pageId ? selectedSectionId : null}
+                            source={source}
+                            zoom={workspace.camera.zoom}
+                            onElementChange={(elementId, updates) =>
+                              handleElementChange(pageId, elementId, updates)
+                            }
+                            onElementCreate={(element) => {
+                              selectFrame(pageId);
+                              handleElementCreate(pageId, element);
+                            }}
+                            onElementSelect={(id) => {
+                              selectFrame(pageId);
+                              handleElementSelect(id);
+                            }}
+                            onSectionSelect={(id) => {
+                              selectFrame(pageId);
+                              handleSectionSelect(id);
+                            }}
+                            onHeightChange={(h) => handleFrameHeightChange(pageId, h)}
+                          />
                         )}
                       </div>
                     </div>
@@ -1165,109 +1576,199 @@ export function AdminApp({
             </div>
           </div>
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-7 z-20 flex justify-center">
-            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-[22px] border border-black/10 bg-[#2b2d2f]/92 px-3 py-3 text-white shadow-[0_24px_70px_rgba(15,23,42,0.35)] backdrop-blur">
+          {/* Toolbar */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center">
+            {isToolbarCollapsed ? (
               <button
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-2xl px-4 py-2 text-sm transition",
-                  activeTool === "select"
-                    ? "bg-[#1682ff] text-white"
-                    : "text-slate-300 hover:bg-white/8",
-                )}
-                onClick={() => setActiveTool("select")}
+                className="pointer-events-auto inline-flex items-center gap-3 rounded-full border border-black/10 bg-[#2b2d2f]/92 px-4 py-3 text-sm font-medium text-slate-100 shadow-[0_24px_70px_rgba(15,23,42,0.35)] backdrop-blur transition hover:bg-[#34373a]"
+                onClick={() => setIsToolbarCollapsed(false)}
                 type="button"
               >
-                <CursorIcon className="h-4 w-4" />
-                Select
+                <Icon className="h-4 w-4 rotate-180" d={ICONS.chevronDown} />
+                <span>Tools</span>
+                <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-xs text-slate-300">
+                  {(workspace.camera.zoom * 100).toFixed(0)}%
+                </span>
               </button>
-              <button
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-2xl px-4 py-2 text-sm transition",
-                  activeTool === "hand"
-                    ? "bg-[#1682ff] text-white"
-                    : "text-slate-300 hover:bg-white/8",
-                )}
-                onClick={() => setActiveTool("hand")}
-                type="button"
-              >
-                <HandIcon className="h-4 w-4" />
-                Hand
-              </button>
-              <div className="mx-1 h-8 w-px bg-white/10" />
-              {["Grid", "Insert", "Plugins"].map((label) => (
+            ) : (
+              <div className="pointer-events-auto inline-flex items-center gap-1 rounded-[22px] border border-black/10 bg-[#2b2d2f]/92 px-3 py-3 text-white shadow-[0_24px_70px_rgba(15,23,42,0.35)] backdrop-blur">
                 <button
-                  key={label}
-                  className="rounded-2xl px-4 py-2 text-sm text-slate-500"
-                  disabled
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-2xl text-slate-300 transition hover:bg-white/8"
+                  onClick={() => setIsToolbarCollapsed(true)}
                   type="button"
+                  title="Hide tools"
                 >
-                  {label}
+                  <Icon className="h-4 w-4" d={ICONS.chevronDown} />
                 </button>
-              ))}
-            </div>
+                <div className="mx-1 h-8 w-px bg-white/10" />
+                {TOOL_BUTTONS.map((tool, i) => (
+                  <>
+                    {i === 2 && <div key={`sep-${tool.id}`} className="mx-1 h-8 w-px bg-white/10" />}
+                    <button
+                      key={tool.id}
+                      className={cn(
+                        "inline-flex flex-col items-center gap-0.5 rounded-2xl px-3 py-2 transition",
+                        effectiveTool === tool.id ? "bg-[#1682ff] text-white" : "text-slate-300 hover:bg-white/8",
+                      )}
+                      onClick={() => setActiveTool(tool.id)}
+                      title={`${tool.label} (${tool.key})`}
+                      type="button"
+                    >
+                      <Icon className="h-4 w-4" d={tool.icon} />
+                      <span className="text-[10px]">{tool.label}</span>
+                    </button>
+                  </>
+                ))}
+                <div className="mx-1 h-8 w-px bg-white/10" />
+                <button
+                  className="inline-flex flex-col items-center gap-0.5 rounded-2xl px-3 py-2 text-slate-300 transition hover:bg-white/8"
+                  onClick={() => setSectionLibraryOpen(true)}
+                  type="button"
+                  title="Insert section"
+                >
+                  <Icon className="h-4 w-4" d={ICONS.sections} />
+                  <span className="text-[10px]">Section</span>
+                </button>
+                <div className="mx-1 h-8 w-px bg-white/10" />
+                <button
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-2xl text-slate-300 transition hover:bg-white/8"
+                  onClick={() => zoomBy(1 / 1.2)}
+                  type="button"
+                  title="Zoom out"
+                >
+                  <Icon className="h-4 w-4" d={ICONS.minus} />
+                </button>
+                <button
+                  className="inline-flex min-w-16 items-center justify-center rounded-2xl px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/8"
+                  onClick={fitAllPages}
+                  type="button"
+                  title="Fit all pages"
+                >
+                  {(workspace.camera.zoom * 100).toFixed(0)}%
+                </button>
+                <button
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-2xl text-slate-300 transition hover:bg-white/8"
+                  onClick={() => zoomBy(1.2)}
+                  type="button"
+                  title="Zoom in"
+                >
+                  <Icon className="h-4 w-4" d={ICONS.plus} />
+                </button>
+                <button
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-2xl text-slate-300 transition hover:bg-white/8"
+                  onClick={fitAllPages}
+                  type="button"
+                  title="Fit all pages"
+                >
+                  <Icon className="h-4 w-4" d={ICONS.fit} />
+                </button>
+                <button
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-2xl text-slate-300 transition hover:bg-white/8"
+                  onClick={tidyPageFrames}
+                  type="button"
+                  title="Tidy page layout"
+                >
+                  <Icon className="h-4 w-4" d={ICONS.tidy} />
+                </button>
+              </div>
+            )}
           </div>
         </main>
 
-        <aside className="flex h-full flex-col border-l border-white/8 bg-[#2a2b2d]">
+        {/* ── Right inspector ── */}
+        <aside
+          className={cn(
+            "flex h-full min-h-0 flex-col overflow-hidden bg-[#2a2b2d] transition-opacity duration-200",
+            isInspectorCollapsed
+              ? "pointer-events-none border-l border-transparent opacity-0"
+              : "border-l border-white/8 opacity-100",
+          )}
+        >
           <div className="border-b border-white/8 px-5 pb-4 pt-5">
-            <p className="text-xl font-semibold tracking-tight text-white">Inspector</p>
-            <p className="mt-1 text-sm text-slate-400">
-              Page-level details and live route state.
-            </p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xl font-semibold tracking-tight text-white">Inspector</p>
+                <p className="mt-1 text-sm text-slate-400">
+                  {selectedElement
+                    ? `${elementTypeLabel(selectedElement.type)} properties`
+                    : selectedSection
+                    ? "Section properties"
+                    : selectedPage
+                    ? "Page details"
+                    : "Nothing selected"}
+                </p>
+              </div>
+              <button
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-200 transition hover:border-white/20 hover:bg-white/8"
+                onClick={() => setIsInspectorCollapsed(true)}
+                title="Hide inspector"
+                type="button"
+              >
+                <Icon className="h-4 w-4 rotate-90" d={ICONS.chevronUp} />
+              </button>
+            </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-            {selectedPage ? (
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
+            {/* Element inspector */}
+            {selectedElement && (
+              <ElementInspector
+                element={selectedElement}
+                pages={pages}
+                onElementChange={(updates) =>
+                  selectedPageId
+                    ? handleElementChange(selectedPageId, selectedElement.id, updates)
+                    : undefined
+                }
+                onElementDelete={deleteSelectedElement}
+              />
+            )}
+
+            {/* Section inspector */}
+            {!selectedElement && selectedSection && currentSource && (
+              <SectionInspector
+                section={selectedSection}
+                allSections={currentSource.sections}
+                onSectionChange={handleSectionChange}
+                onSectionDelete={handleSectionDelete}
+                onSectionMove={handleSectionMove}
+              />
+            )}
+
+            {/* Page inspector */}
+            {!selectedElement && !selectedSection && selectedPage && (
               <div className="space-y-5">
                 <div className="rounded-3xl border border-white/8 bg-white/4 p-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                        Selected page
-                      </p>
-                      <p className="mt-2 text-lg font-semibold text-white">
-                        {selectedPage.title}
-                      </p>
+                      <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Selected page</p>
+                      <p className="mt-2 text-lg font-semibold text-white">{selectedPage.title}</p>
                     </div>
-                    <span
-                      className={cn(
-                        "rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]",
-                        selectedPage.status === "published"
-                          ? "bg-emerald-500/16 text-emerald-100"
-                          : "bg-slate-700 text-slate-200",
-                      )}
-                    >
+                    <span className={cn("rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]",
+                      selectedPage.status === "published" ? "bg-emerald-500/16 text-emerald-100" : "bg-slate-700 text-slate-200")}>
                       {selectedPage.status}
                     </span>
                   </div>
-
                   <div className="mt-4 space-y-4">
                     <label className="block">
-                      <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">
-                        Title
-                      </span>
+                      <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">Title</span>
                       <input
                         className="w-full rounded-2xl border border-white/10 bg-[#181a1d] px-4 py-3 text-sm text-white outline-none transition focus:border-[#68a1ff]"
-                        onChange={(event) => setTitleDraft(event.target.value)}
+                        onChange={(e) => setTitleDraft(e.target.value)}
                         value={titleDraft}
                       />
                     </label>
-
                     <label className="block">
-                      <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">
-                        Slug
-                      </span>
+                      <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">Slug</span>
                       <input
                         className="w-full rounded-2xl border border-white/10 bg-[#181a1d] px-4 py-3 text-sm text-white outline-none transition focus:border-[#68a1ff]"
-                        onChange={(event) => setSlugDraft(event.target.value)}
+                        onChange={(e) => setSlugDraft(e.target.value)}
                         value={slugDraft}
                       />
                     </label>
-
                     <div className="rounded-2xl border border-white/8 bg-black/15 px-4 py-3 text-sm text-slate-300">
                       Public path: {activePath}
                     </div>
-
                     <div className="flex gap-2">
                       <button
                         className="flex-1 rounded-2xl bg-[#1682ff] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1074e8] disabled:opacity-50"
@@ -1277,26 +1778,16 @@ export function AdminApp({
                       >
                         Save details
                       </button>
-                      <a
-                        className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-slate-200 transition hover:border-white/20 hover:bg-white/8"
-                        href={`/admin/frame/${selectedPage.id}`}
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        <ExternalIcon className="h-4 w-4" />
-                      </a>
                     </div>
                   </div>
                 </div>
 
                 <div className="rounded-3xl border border-white/8 bg-white/4 p-4">
-                  <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                    Publishing
-                  </p>
-                  <div className="mt-4 flex gap-2">
+                  <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Publishing</p>
+                  <div className="mt-4">
                     {selectedPage.status === "published" ? (
                       <button
-                        className="flex-1 rounded-2xl border border-amber-400/20 bg-amber-500/12 px-4 py-3 text-sm font-semibold text-amber-100 transition hover:bg-amber-500/18 disabled:opacity-50"
+                        className="w-full rounded-2xl border border-amber-400/20 bg-amber-500/12 px-4 py-3 text-sm font-semibold text-amber-100 transition hover:bg-amber-500/18 disabled:opacity-50"
                         disabled={isBusy}
                         onClick={() => void changePageStatus("draft")}
                         type="button"
@@ -1305,7 +1796,7 @@ export function AdminApp({
                       </button>
                     ) : (
                       <button
-                        className="flex-1 rounded-2xl border border-emerald-400/20 bg-emerald-500/12 px-4 py-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/18 disabled:opacity-50"
+                        className="w-full rounded-2xl border border-emerald-400/20 bg-emerald-500/12 px-4 py-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/18 disabled:opacity-50"
                         disabled={isBusy}
                         onClick={() => void changePageStatus("published")}
                         type="button"
@@ -1317,9 +1808,7 @@ export function AdminApp({
                 </div>
 
                 <div className="rounded-3xl border border-white/8 bg-white/4 p-4">
-                  <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                    Metadata
-                  </p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Metadata</p>
                   <div className="mt-4 space-y-2 text-sm text-slate-300">
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-slate-500">Created</span>
@@ -1329,59 +1818,78 @@ export function AdminApp({
                       <span className="text-slate-500">Updated</span>
                       <span>{formatDate(selectedPage.updatedAt)}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-slate-500">Viewport</span>
-                      <span className="uppercase tracking-[0.18em] text-slate-200">
-                        Desktop
-                      </span>
-                    </div>
                   </div>
                 </div>
 
                 <div className="rounded-3xl border border-rose-400/20 bg-rose-500/8 p-4">
-                  <p className="text-xs uppercase tracking-[0.2em] text-rose-200/80">
-                    Danger zone
-                  </p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-rose-200/80">Danger zone</p>
                   <button
                     className="mt-4 inline-flex items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/10"
                     disabled={isBusy}
                     onClick={() => void deletePage()}
                     type="button"
                   >
-                    <TrashIcon className="h-4 w-4" />
+                    <Icon className="h-4 w-4" d={ICONS.trash} />
                     Delete page
                   </button>
                 </div>
               </div>
-            ) : (
+            )}
+
+            {/* No selection */}
+            {!selectedElement && !selectedSection && !selectedPage && (
               <div className="rounded-3xl border border-white/8 bg-white/4 p-6">
-                <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                  No selection
-                </p>
+                <p className="text-xs uppercase tracking-[0.2em] text-slate-500">No selection</p>
                 <p className="mt-3 text-sm leading-7 text-slate-300">
-                  Pick a frame on the canvas or a page in the left panel to edit
-                  page details and publishing state.
+                  Click a page frame, element, or layer to inspect and edit it.
                 </p>
+                <div className="mt-5 space-y-2 text-xs text-slate-500">
+                  <p><span className="font-mono text-slate-400">V</span> — select</p>
+                  <p><span className="font-mono text-slate-400">H</span> — pan</p>
+                  <p><span className="font-mono text-slate-400">R</span> — rectangle</p>
+                  <p><span className="font-mono text-slate-400">T</span> — text</p>
+                  <p><span className="font-mono text-slate-400">I</span> — image</p>
+                  <p><span className="font-mono text-slate-400">B</span> — button</p>
+                  <p><span className="font-mono text-slate-400">Del</span> — delete selected</p>
+                </div>
               </div>
             )}
           </div>
         </aside>
       </div>
 
-      {notice ? (
+      {isInspectorCollapsed && (
+        <button
+          className="absolute right-4 top-1/2 z-30 inline-flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-2xl border border-white/10 bg-[#2b2d2f]/92 text-slate-100 shadow-[0_24px_70px_rgba(15,23,42,0.35)] backdrop-blur transition hover:bg-[#34373a]"
+          onClick={() => setIsInspectorCollapsed(false)}
+          title="Show inspector"
+          type="button"
+        >
+          <Icon className="h-4 w-4 -rotate-90" d={ICONS.chevronUp} />
+        </button>
+      )}
+
+      {/* Section library dialog */}
+      <SectionLibraryDialog
+        canInsertAroundSelection={!!selectedSectionId}
+        isOpen={sectionLibraryOpen}
+        position={sectionInsertPosition}
+        setPosition={setSectionInsertPosition}
+        onClose={() => setSectionLibraryOpen(false)}
+        onInsert={insertSection}
+      />
+
+      {/* Notice toast */}
+      {notice && (
         <div className="pointer-events-none fixed right-6 top-6 z-50">
-          <div
-            className={cn(
-              "max-w-sm rounded-2xl border px-4 py-3 text-sm shadow-2xl backdrop-blur",
-              notice.kind === "success"
-                ? "border-emerald-400/25 bg-emerald-500/12 text-emerald-100"
-                : "border-rose-400/25 bg-rose-500/12 text-rose-100",
-            )}
-          >
+          <div className={cn(
+            "max-w-sm rounded-2xl border px-4 py-3 text-sm shadow-2xl backdrop-blur",
+            notice.kind === "success" ? "border-emerald-400/25 bg-emerald-500/12 text-emerald-100" : "border-rose-400/25 bg-rose-500/12 text-rose-100",
+          )}>
             {notice.message}
           </div>
         </div>
-      ) : null}
+      )}
     </div>
   );
 }
