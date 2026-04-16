@@ -364,11 +364,16 @@ function SelectRow({
 function ElementInspector({
   element,
   pages,
+  sections,
+  frameWidth,
   onElementChange,
   onElementDelete,
 }: {
   element: FreeElement;
   pages: PageSummary[];
+  sections: PageSectionInstance[];
+  /** Pixel width of the current frame — used to convert % ↔ px for section-scoped elements. */
+  frameWidth: number;
   onElementChange: (updates: Partial<FreeElement>) => void;
   onElementDelete: () => void;
 }) {
@@ -377,9 +382,21 @@ function ElementInspector({
   }
 
   const interaction = element.interactions[0] ?? null;
+  const scopedSection = element.sectionId
+    ? sections.find((s) => s.id === element.sectionId)
+    : null;
 
   return (
     <div className="space-y-4">
+      {/* Section scope badge */}
+      {scopedSection && (
+        <div className="flex items-center gap-2 rounded-xl border border-[#4d8dff]/30 bg-[#4d8dff]/8 px-3 py-2">
+          <div className="h-2 w-2 rounded-full bg-[#4d8dff]" />
+          <span className="text-xs text-slate-300">
+            Inside <span className="font-medium text-white">{getSectionDefinition(scopedSection.type).label}</span> section
+          </span>
+        </div>
+      )}
       {/* Name */}
       <div>
         <label className="block">
@@ -396,19 +413,66 @@ function ElementInspector({
       <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
         <p className="mb-3 text-xs uppercase tracking-[0.18em] text-slate-500">Geometry</p>
         <div className="grid grid-cols-2 gap-2">
-          {(["x", "y", "width", "height"] as const).map((key) => (
-            <label key={key} className="block">
-              <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">{key.toUpperCase()}</span>
-              <input
-                className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
-                min="0"
-                step="1"
-                type="number"
-                value={Math.round(element[key])}
-                onChange={(e) => change({ [key]: Number(e.target.value) })}
-              />
-            </label>
-          ))}
+          {element.sectionId ? (
+            // Section-scoped: X and W as % of frame width, Y and H as px
+            <>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">X %</span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  min="0" max="100" step="0.1" type="number"
+                  value={+((element.xPct ?? element.x / frameWidth) * 100).toFixed(1)}
+                  onChange={(e) => {
+                    const pct = Number(e.target.value) / 100;
+                    change({ xPct: pct, x: Math.round(pct * frameWidth) });
+                  }}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">Y px</span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  min="0" step="1" type="number"
+                  value={Math.round(element.y)}
+                  onChange={(e) => change({ y: Number(e.target.value) })}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">W %</span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  min="0" max="100" step="0.1" type="number"
+                  value={+((element.widthPct ?? element.width / frameWidth) * 100).toFixed(1)}
+                  onChange={(e) => {
+                    const pct = Number(e.target.value) / 100;
+                    change({ widthPct: pct, width: Math.round(pct * frameWidth) });
+                  }}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">H px</span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  min="0" step="1" type="number"
+                  value={Math.round(element.height)}
+                  onChange={(e) => change({ height: Number(e.target.value) })}
+                />
+              </label>
+            </>
+          ) : (
+            // Page-level: all in pixels
+            (["x", "y", "width", "height"] as const).map((key) => (
+              <label key={key} className="block">
+                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">{key.toUpperCase()}</span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  min="0" step="1" type="number"
+                  value={Math.round(element[key])}
+                  onChange={(e) => change({ [key]: Number(e.target.value) })}
+                />
+              </label>
+            ))
+          )}
         </div>
         <div className="mt-2">
           <NumberRow
@@ -1715,6 +1779,8 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
               <ElementInspector
                 element={selectedElement}
                 pages={pages}
+                sections={currentSource?.sections ?? []}
+                frameWidth={workspace.frames[selectedPageId ?? ""]?.width ?? 1440}
                 onElementChange={(updates) =>
                   selectedPageId
                     ? handleElementChange(selectedPageId, selectedElement.id, updates)

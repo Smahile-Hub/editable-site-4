@@ -43,6 +43,19 @@ export interface FreeElementBase {
   zIndex: number;
   opacity: number;
   interactions: ElementInteraction[];
+  /** If set, x/y are relative to this section's top-left corner. */
+  sectionId?: string;
+  /**
+   * Horizontal position as a fraction of the section/frame width (0–1).
+   * Present on all section-scoped elements. Used by the renderer so the
+   * element scales correctly when the viewport width changes.
+   */
+  xPct?: number;
+  /**
+   * Element width as a fraction of the section/frame width (0–1).
+   * Present on all section-scoped elements.
+   */
+  widthPct?: number;
 }
 
 export interface RectangleElement extends FreeElementBase {

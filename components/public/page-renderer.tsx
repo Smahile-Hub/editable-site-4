@@ -18,11 +18,16 @@ const WEIGHT: Record<string, number> = {
 };
 
 function elementContainerStyle(el: FreeElement): React.CSSProperties {
+  // Section-scoped elements use % positioning so they adapt to the
+  // rendered viewport width automatically (desktop / tablet / mobile).
+  const usePct = !!(el.sectionId && el.xPct !== undefined);
   return {
     position: "absolute",
-    left: el.x,
+    left: usePct ? `${(el.xPct! * 100).toFixed(3)}%` : el.x,
     top: el.y,
-    width: el.width,
+    width: usePct
+      ? `${((el.widthPct ?? 0) * 100).toFixed(3)}%`
+      : el.width,
     height: el.height,
     zIndex: el.zIndex + 10,
     opacity: el.opacity,
@@ -181,6 +186,19 @@ export function PageRenderer({
     el.interactions.some((interaction) => interaction.transition === "fade"),
   );
 
+  // Split elements: section-scoped vs page-level
+  const sectionedElements = new Map<string, typeof elements>();
+  const pageElements: typeof elements = [];
+  for (const el of elements) {
+    if (el.sectionId) {
+      const arr = sectionedElements.get(el.sectionId) ?? [];
+      arr.push(el);
+      sectionedElements.set(el.sectionId, arr);
+    } else {
+      pageElements.push(el);
+    }
+  }
+
   return (
     <main
       className="cms-rendered-page relative min-h-screen bg-white text-slate-950"
@@ -190,11 +208,14 @@ export function PageRenderer({
     >
       {hasContent ? (
         <>
-          {/* Sections — normal document flow */}
+          {/* Sections — normal document flow, each carrying its own scoped elements */}
           {sections.map((section) => {
             const definition = getSectionDefinition(section.type);
             const props = mergeSectionProps(definition.defaultProps, section.props);
             const label = definition.getLayerTitle(props);
+            const scoped = [...(sectionedElements.get(section.id) ?? [])].sort(
+              (a, b) => a.zIndex - b.zIndex,
+            );
 
             return (
               <div
@@ -206,15 +227,23 @@ export function PageRenderer({
                 data-section-type={section.type}
               >
                 {definition.render(props)}
+                {/* Elements scoped to this section — positioned relative to section top */}
+                {scoped.length > 0 && (
+                  <div className="pointer-events-none absolute inset-0 overflow-visible">
+                    <div className="pointer-events-auto relative">
+                      {scoped.map((el) => renderElement(el))}
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
 
-          {/* Free elements — absolutely positioned */}
-          {elements.length > 0 && (
+          {/* Page-level free elements — no sectionId, positioned relative to the page */}
+          {pageElements.length > 0 && (
             <div className="pointer-events-none absolute inset-0">
               <div className="pointer-events-auto relative" style={{ minHeight: "100%" }}>
-                {[...elements]
+                {[...pageElements]
                   .sort((a, b) => a.zIndex - b.zIndex)
                   .map((el) => renderElement(el))}
               </div>

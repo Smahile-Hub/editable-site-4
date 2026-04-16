@@ -4,7 +4,7 @@
   "slug": "home",
   "status": "published",
   "source": {
-    "version": 2,
+    "version": 3,
     "sections": [
       {
         "id": "50a71f6e-e9cb-43ad-b26f-207546e6e6a0",
@@ -105,8 +105,9 @@
           "linkThreeHref": "/contact"
         }
       }
-    ]
+    ],
+    "elements": []
   },
   "createdAt": "2026-04-10T14:05:47.462Z",
-  "updatedAt": "2026-04-10T14:05:47.462Z"
+  "updatedAt": "2026-04-15T16:46:12.616Z"
 }

@@ -4,9 +4,89 @@
   "slug": "studio",
   "status": "draft",
   "source": {
-    "version": 2,
-    "sections": []
+    "version": 3,
+    "sections": [
+      {
+        "id": "c846374b-4598-4f36-b95c-d1a09ef3b1e8",
+        "type": "navbar",
+        "props": {
+          "theme": "dark",
+          "brand": "Northstar",
+          "linkOneLabel": "Work",
+          "linkOneHref": "/work",
+          "linkTwoLabel": "Services",
+          "linkTwoHref": "/services",
+          "linkThreeLabel": "About",
+          "linkThreeHref": "/about",
+          "ctaLabel": "Book a call",
+          "ctaHref": "/contact"
+        }
+      }
+    ],
+    "elements": [
+      {
+        "id": "467fbc46-bc62-4ce1-ad0f-a7e2b11a231b",
+        "type": "rectangle",
+        "name": "Rectangle",
+        "x": 19,
+        "y": 151,
+        "width": 359,
+        "height": 67,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [
+          {
+            "trigger": "click",
+            "action": "navigate",
+            "targetPageId": "e4c313ae-eca1-4602-8606-77880cc14ab2",
+            "targetSlug": "home",
+            "transition": "none"
+          }
+        ],
+        "fill": "#e2e8f0",
+        "borderColor": "#94a3b8",
+        "borderWidth": 1,
+        "borderRadius": 22
+      },
+      {
+        "id": "5f094ade-a6f7-40d2-98fb-9376956ecc5c",
+        "type": "button",
+        "name": "Button",
+        "x": 36,
+        "y": 242,
+        "width": 160,
+        "height": 44,
+        "zIndex": 2,
+        "opacity": 1,
+        "interactions": [],
+        "label": "Click me",
+        "fill": "#1d4ed8",
+        "textColor": "#ffffff",
+        "borderRadius": 99,
+        "fontSize": 14,
+        "fontWeight": "semibold",
+        "href": "#",
+        "borderColor": "transparent",
+        "borderWidth": 0
+      },
+      {
+        "id": "6d5a915d-71af-4b08-b482-e2638dce6f9a",
+        "type": "image",
+        "name": "Image",
+        "x": -37,
+        "y": 144,
+        "width": 225.40986602658157,
+        "height": 144.90634244565962,
+        "zIndex": 3,
+        "opacity": 1,
+        "interactions": [],
+        "src": "https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=1400&q=80",
+        "alt": "",
+        "objectFit": "fill",
+        "borderRadius": 8
+      }
+    ]
   },
   "createdAt": "2026-04-10T14:05:47.462Z",
-  "updatedAt": "2026-04-10T14:05:47.462Z"
+  "updatedAt": "2026-04-16T17:15:35.432Z"
 }
