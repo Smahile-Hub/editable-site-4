@@ -1,10 +1,20 @@
 import type { ReactNode } from "react";
 
+import type { FrameViewportPreset } from "@/lib/editor/types";
 import type { PageSectionInstance, SectionTypeId } from "./types";
+import { NavbarSection, NAVBAR_DEFAULTS } from "./navbar-section";
+import type { NavbarProps } from "./navbar-section";
 
 type SectionPropsRecord = Record<string, unknown>;
 
-export type SectionFieldType = "text" | "textarea" | "url" | "select";
+export type SectionFieldType =
+  | "text"
+  | "textarea"
+  | "url"
+  | "select"
+  | "color"
+  | "number"
+  | "divider";
 
 export interface SectionFieldOption {
   label: string;
@@ -17,6 +27,13 @@ export interface SectionInspectorField {
   type: SectionFieldType;
   placeholder?: string;
   options?: SectionFieldOption[];
+  min?: number;
+  max?: number;
+  step?: number;
+}
+
+export interface SectionRenderContext {
+  viewport?: FrameViewportPreset;
 }
 
 export interface SectionDefinition<TProps extends SectionPropsRecord = SectionPropsRecord> {
@@ -25,22 +42,9 @@ export interface SectionDefinition<TProps extends SectionPropsRecord = SectionPr
   category: string;
   defaultProps: TProps;
   inspectorFields: SectionInspectorField[];
-  render: (props: TProps) => ReactNode;
+  render: (props: TProps, context?: SectionRenderContext) => ReactNode;
   getLayerTitle: (props: TProps) => string;
 }
-
-type NavbarProps = {
-  theme: "dark" | "light";
-  brand: string;
-  linkOneLabel: string;
-  linkOneHref: string;
-  linkTwoLabel: string;
-  linkTwoHref: string;
-  linkThreeLabel: string;
-  linkThreeHref: string;
-  ctaLabel: string;
-  ctaHref: string;
-};
 
 type HeroProps = {
   theme: "light" | "dark";
@@ -111,23 +115,19 @@ function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
 
+// ─── Shared option lists ──────────────────────────────────────────────────────
+
+const WEIGHT_OPTIONS: SectionFieldOption[] = [
+  { label: "Normal",   value: "normal"   },
+  { label: "Medium",   value: "medium"   },
+  { label: "Semibold", value: "semibold" },
+  { label: "Bold",     value: "bold"     },
+];
+
 const THEME_OPTIONS: SectionFieldOption[] = [
   { label: "Light", value: "light" },
   { label: "Dark", value: "dark" },
 ];
-
-const NAVBAR_DEFAULTS: NavbarProps = {
-  theme: "dark",
-  brand: "Northstar",
-  linkOneLabel: "Work",
-  linkOneHref: "/work",
-  linkTwoLabel: "Services",
-  linkTwoHref: "/services",
-  linkThreeLabel: "About",
-  linkThreeHref: "/about",
-  ctaLabel: "Book a call",
-  ctaHref: "/contact",
-};
 
 const HERO_DEFAULTS: HeroProps = {
   theme: "light",
@@ -224,69 +224,51 @@ const sectionDefinitions = {
     category: "Navigation",
     defaultProps: NAVBAR_DEFAULTS,
     inspectorFields: [
-      { key: "theme", label: "Theme", type: "select", options: THEME_OPTIONS },
-      { key: "brand", label: "Brand", type: "text" },
-      { key: "linkOneLabel", label: "Link 1 Label", type: "text" },
-      { key: "linkOneHref", label: "Link 1 Href", type: "url" },
-      { key: "linkTwoLabel", label: "Link 2 Label", type: "text" },
-      { key: "linkTwoHref", label: "Link 2 Href", type: "url" },
-      { key: "linkThreeLabel", label: "Link 3 Label", type: "text" },
-      { key: "linkThreeHref", label: "Link 3 Href", type: "url" },
-      { key: "ctaLabel", label: "CTA Label", type: "text" },
-      { key: "ctaHref", label: "CTA Href", type: "url" },
+      // ── Bar container ────────────────────────────────────────────
+      { key: "_bar",          label: "BAR",               type: "divider" },
+      { key: "bgColor",       label: "Background",        type: "color"   },
+      { key: "height",        label: "Height (px)",       type: "number", min: 40, max: 200 },
+      { key: "paddingX",      label: "Side padding (px)", type: "number", min: 0,  max: 120 },
+      { key: "borderBottom",  label: "Bottom border",     type: "select", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }] },
+      { key: "borderColor",   label: "Border color",      type: "color"   },
+      { key: "sticky",        label: "Sticky on scroll",  type: "select", options: [{ label: "No", value: "no" }, { label: "Yes", value: "yes" }] },
+      // ── Desktop layout note ──────────────────────────────────────
+      { key: "_desktop",      label: "DESKTOP LAYOUT — place canvas elements above", type: "divider" },
+      // ── Mobile hamburger ─────────────────────────────────────────
+      { key: "_mobile",       label: "MOBILE HAMBURGER",  type: "divider" },
+      { key: "mobileMenuBg",  label: "Dropdown bg",       type: "color"   },
+      { key: "hamburgerColor",label: "Hamburger color",   type: "color"   },
+      // ── Mobile dropdown links ────────────────────────────────────
+      { key: "_mlinks",       label: "MOBILE MENU LINKS", type: "divider" },
+      { key: "linkOneLabel",  label: "Link 1 label",      type: "text"    },
+      { key: "linkOneHref",   label: "Link 1 href",       type: "url"     },
+      { key: "linkTwoLabel",  label: "Link 2 label",      type: "text"    },
+      { key: "linkTwoHref",   label: "Link 2 href",       type: "url"     },
+      { key: "linkThreeLabel",label: "Link 3 label",      type: "text"    },
+      { key: "linkThreeHref", label: "Link 3 href",       type: "url"     },
+      { key: "linkFourLabel", label: "Link 4 label",      type: "text"    },
+      { key: "linkFourHref",  label: "Link 4 href",       type: "url"     },
+      { key: "linkFiveLabel", label: "Link 5 label",      type: "text"    },
+      { key: "linkFiveHref",  label: "Link 5 href",       type: "url"     },
+      { key: "linkSixLabel",  label: "Link 6 label",      type: "text"    },
+      { key: "linkSixHref",   label: "Link 6 href",       type: "url"     },
+      // ── Mobile CTA ───────────────────────────────────────────────
+      { key: "_mcta",         label: "MOBILE CTA",        type: "divider" },
+      { key: "ctaShow",       label: "Show CTA",          type: "select", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }] },
+      { key: "ctaLabel",      label: "Label",             type: "text"    },
+      { key: "ctaHref",       label: "Href",              type: "url"     },
+      { key: "ctaBg",         label: "Background",        type: "color"   },
+      { key: "ctaColor",      label: "Text color",        type: "color"   },
+      { key: "ctaBorderRadius",label: "Border radius",   type: "number", min: 0, max: 99 },
+      { key: "ctaPaddingX",   label: "Padding X (px)",    type: "number", min: 0, max: 60 },
+      { key: "ctaPaddingY",   label: "Padding Y (px)",    type: "number", min: 0, max: 40 },
+      { key: "ctaFontSize",   label: "Font size (px)",    type: "number", min: 10, max: 28 },
+      { key: "ctaFontWeight", label: "Font weight",       type: "select", options: WEIGHT_OPTIONS },
     ],
-    render: (rawProps: NavbarProps) => {
-      const props = mergeSectionProps(NAVBAR_DEFAULTS, rawProps);
-      const dark = props.theme === "dark";
-
-      return (
-        <header
-          className={cx(
-            "border-b",
-            dark
-              ? "border-white/10 bg-[#0f172a] text-white"
-              : "border-slate-200 bg-white text-slate-950",
-          )}
-        >
-          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-6 px-6 py-5">
-            <a className="text-lg font-semibold tracking-tight" href={renderLink(props.linkOneHref)}>
-              {renderString(props.brand, NAVBAR_DEFAULTS.brand)}
-            </a>
-            <nav className="hidden items-center gap-6 text-sm md:flex">
-              {[
-                [props.linkOneLabel, props.linkOneHref],
-                [props.linkTwoLabel, props.linkTwoHref],
-                [props.linkThreeLabel, props.linkThreeHref],
-              ].map(([label, href], index) => (
-                <a
-                  key={`${label}-${index}`}
-                  className={cx(
-                    "transition",
-                    dark ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-950",
-                  )}
-                  href={renderLink(href)}
-                >
-                  {renderString(label, `Link ${index + 1}`)}
-                </a>
-              ))}
-            </nav>
-            <a
-              className={cx(
-                "inline-flex items-center justify-center rounded-full px-4 py-2 text-sm font-semibold transition",
-                dark
-                  ? "bg-white text-slate-950 hover:bg-slate-100"
-                  : "bg-slate-950 text-white hover:bg-slate-800",
-              )}
-              href={renderLink(props.ctaHref)}
-            >
-              {renderString(props.ctaLabel, NAVBAR_DEFAULTS.ctaLabel)}
-            </a>
-          </div>
-        </header>
-      );
-    },
-    getLayerTitle: (rawProps: NavbarProps) =>
-      renderString(rawProps.brand, NAVBAR_DEFAULTS.brand),
+    render: (rawProps: NavbarProps, context?: SectionRenderContext) => (
+      <NavbarSection {...rawProps} viewport={context?.viewport} />
+    ),
+    getLayerTitle: () => "Navbar",
   } satisfies SectionDefinition<NavbarProps>,
   hero: {
     id: "hero",

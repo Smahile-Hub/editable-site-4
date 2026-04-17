@@ -32,6 +32,15 @@ export interface ElementInteraction {
   transition: "none" | "fade";
 }
 
+export interface MobileOverride {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  /** false = hide this element on screens ≤ 767px */
+  visible?: boolean;
+}
+
 export interface FreeElementBase {
   id: string;
   type: FreeElementType;
@@ -47,8 +56,7 @@ export interface FreeElementBase {
   sectionId?: string;
   /**
    * Horizontal position as a fraction of the section/frame width (0–1).
-   * Present on all section-scoped elements. Used by the renderer so the
-   * element scales correctly when the viewport width changes.
+   * Present on all section-scoped elements.
    */
   xPct?: number;
   /**
@@ -56,6 +64,12 @@ export interface FreeElementBase {
    * Present on all section-scoped elements.
    */
   widthPct?: number;
+  /**
+   * Optional mobile-viewport overrides (≤ 767px).
+   * visible:false hides the element on mobile.
+   * x/y/width/height override the element's position on mobile.
+   */
+  mobile?: MobileOverride;
 }
 
 export interface RectangleElement extends FreeElementBase {

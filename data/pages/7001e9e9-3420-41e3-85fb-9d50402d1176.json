@@ -5,9 +5,194 @@
   "status": "draft",
   "source": {
     "version": 3,
-    "sections": [],
-    "elements": []
+    "sections": [
+      {
+        "id": "edb65260-c6e2-406a-8fd4-7a946c0dfb6e",
+        "type": "navbar",
+        "props": {
+          "bgColor": "#384b75",
+          "borderBottom": "yes",
+          "borderColor": "#1e293b",
+          "sticky": "no",
+          "height": 72,
+          "paddingX": 24,
+          "mobileMenuBg": "#0f172a",
+          "hamburgerColor": "#ffffff",
+          "linkOneLabel": "Home",
+          "linkOneHref": "/",
+          "linkTwoLabel": "About",
+          "linkTwoHref": "/about",
+          "linkThreeLabel": "Services",
+          "linkThreeHref": "/services",
+          "linkFourLabel": "/ok",
+          "linkFourHref": "",
+          "linkFiveLabel": "Link 4",
+          "linkFiveHref": "#",
+          "linkSixLabel": "",
+          "linkSixHref": "",
+          "ctaShow": "yes",
+          "ctaLabel": "Get started",
+          "ctaHref": "#",
+          "ctaBg": "#3b82f6",
+          "ctaColor": "#ffffff",
+          "ctaBorderRadius": 99,
+          "ctaPaddingX": 18,
+          "ctaPaddingY": 9,
+          "ctaFontSize": 14,
+          "ctaFontWeight": "semibold"
+        }
+      }
+    ],
+    "elements": [
+      {
+        "id": "a6545b47-1aba-4cbf-bbde-a79a2d01b2f7",
+        "type": "text",
+        "name": "Logo",
+        "x": 24,
+        "y": 18,
+        "width": 110,
+        "height": 36,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [],
+        "content": "Brand",
+        "fontSize": 20,
+        "fontWeight": "semibold",
+        "color": "#ffffff",
+        "textAlign": "left",
+        "lineHeight": 1.5,
+        "sectionId": "edb65260-c6e2-406a-8fd4-7a946c0dfb6e",
+        "xPct": 0.016666666666666666,
+        "widthPct": 0.0763888888888889,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "e5f855c5-c9eb-4f33-8507-f6ab135c567d",
+        "type": "text",
+        "name": "Home",
+        "x": 393,
+        "y": 14,
+        "width": 80,
+        "height": 32,
+        "zIndex": 2,
+        "opacity": 1,
+        "interactions": [],
+        "content": "Home",
+        "fontSize": 14,
+        "fontWeight": "bold",
+        "color": "#fbff00",
+        "textAlign": "center",
+        "lineHeight": 1.5,
+        "sectionId": "edb65260-c6e2-406a-8fd4-7a946c0dfb6e",
+        "xPct": 0.27291666666666664,
+        "widthPct": 0.05555555555555555,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "2ba70ed5-dec8-4d6a-828c-e55a0842f91f",
+        "type": "text",
+        "name": "About",
+        "x": 466,
+        "y": 16,
+        "width": 80,
+        "height": 32,
+        "zIndex": 3,
+        "opacity": 1,
+        "interactions": [],
+        "content": "About",
+        "fontSize": 14,
+        "fontWeight": "medium",
+        "color": "#94a3b8",
+        "textAlign": "center",
+        "lineHeight": 1.5,
+        "sectionId": "edb65260-c6e2-406a-8fd4-7a946c0dfb6e",
+        "xPct": 0.3236111111111111,
+        "widthPct": 0.05555555555555555,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "1dcc7138-8a6b-4c95-a986-20de8eb01071",
+        "type": "text",
+        "name": "Services",
+        "x": 595,
+        "y": 14,
+        "width": 77,
+        "height": 32,
+        "zIndex": 4,
+        "opacity": 1,
+        "interactions": [],
+        "content": "Services",
+        "fontSize": 14,
+        "fontWeight": "medium",
+        "color": "#94a3b8",
+        "textAlign": "center",
+        "lineHeight": 1.5,
+        "sectionId": "edb65260-c6e2-406a-8fd4-7a946c0dfb6e",
+        "xPct": 0.4131944444444444,
+        "widthPct": 0.05347222222222222,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "db32ed29-47e5-40dd-b40c-2097defb6ead",
+        "type": "button",
+        "name": "CTA Button",
+        "x": 1278,
+        "y": 16,
+        "width": 111,
+        "height": 40,
+        "zIndex": 5,
+        "opacity": 1,
+        "interactions": [],
+        "label": "Get started",
+        "fill": "#191b67",
+        "textColor": "#ffffff",
+        "borderRadius": 99,
+        "fontSize": 14,
+        "fontWeight": "semibold",
+        "href": "#",
+        "borderColor": "transparent",
+        "borderWidth": 0,
+        "sectionId": "edb65260-c6e2-406a-8fd4-7a946c0dfb6e",
+        "xPct": 0.8881167477414872,
+        "widthPct": 0.07713690062543432,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "bbcdc92c-ea77-41ff-913a-d88e8facde7d",
+        "type": "text",
+        "name": "Link 4",
+        "x": 455,
+        "y": 17,
+        "width": 96,
+        "height": 32,
+        "zIndex": 6,
+        "opacity": 1,
+        "interactions": [],
+        "content": "Link 4",
+        "fontSize": 14,
+        "fontWeight": "medium",
+        "color": "#f40b0b",
+        "textAlign": "center",
+        "lineHeight": 1.5,
+        "sectionId": "edb65260-c6e2-406a-8fd4-7a946c0dfb6e",
+        "xPct": 0.5455635491606715,
+        "widthPct": 0.06666666666666667,
+        "mobile": {
+          "visible": false
+        }
+      }
+    ]
   },
   "createdAt": "2026-04-15T15:34:58.926Z",
-  "updatedAt": "2026-04-15T15:34:58.926Z"
+  "updatedAt": "2026-04-17T15:46:38.779Z"
 }

@@ -12,15 +12,18 @@ import { useRouter } from "next/navigation";
 import {
   DEFAULT_FRAME_HEIGHT,
   DEFAULT_FRAME_WIDTH,
+  FRAME_VIEWPORTS,
   FRAME_HEADER_HEIGHT,
   MAX_EDITOR_ZOOM,
   MIN_EDITOR_ZOOM,
+  getFrameWidthForViewport,
 } from "@/lib/editor/constants";
 import type {
   EditorCanvasTool,
   EditorFrameLayout,
   EditorLeftPanelTab,
   EditorWorkspaceDocument,
+  FrameViewportPreset,
 } from "@/lib/editor/types";
 import { isDrawTool } from "@/lib/editor/types";
 import { slugToPath } from "@/lib/pages/slug";
@@ -36,12 +39,17 @@ import type {
   TextElement,
 } from "@/lib/pages/types";
 import { toV3Source } from "@/lib/pages/types";
-import { createSectionInstance } from "@/lib/pages/source";
+import {
+  createNavbarSeedElements,
+  createSectionInstance,
+  createTextElement,
+} from "@/lib/pages/source";
 import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-registry";
 import type { SectionTypeId } from "@/lib/pages/types";
 import { CanvasFrame } from "@/components/admin/canvas-frame";
 import { InspectorFields } from "@/components/admin/inspector-fields";
 import { SectionLibraryDialog } from "@/components/admin/section-library-dialog";
+import { NavbarSection } from "@/lib/pages/navbar-section";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -111,6 +119,57 @@ function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
 
+const NAVBAR_LINK_SLOTS = [
+  { labelKey: "linkOneLabel", hrefKey: "linkOneHref" },
+  { labelKey: "linkTwoLabel", hrefKey: "linkTwoHref" },
+  { labelKey: "linkThreeLabel", hrefKey: "linkThreeHref" },
+  { labelKey: "linkFourLabel", hrefKey: "linkFourHref" },
+  { labelKey: "linkFiveLabel", hrefKey: "linkFiveHref" },
+  { labelKey: "linkSixLabel", hrefKey: "linkSixHref" },
+] as const;
+
+function createNavbarDesktopLink(
+  sectionId: string,
+  frameWidth: number,
+  elements: FreeElement[],
+  label: string,
+): TextElement {
+  const linkWidth = 96;
+  const linkHeight = 32;
+  const linkY = 20;
+  const sectionElements = elements.filter((el) => el.sectionId === sectionId);
+  const navTextElements = sectionElements.filter(
+    (el): el is TextElement =>
+      el.type === "text" && el.name !== "Logo" && el.x > frameWidth * 0.18,
+  );
+  const rightmostLinkEdge = navTextElements.reduce(
+    (max, el) => Math.max(max, el.x + el.width),
+    Math.round(frameWidth / 2) + 70,
+  );
+  const ctaElement = sectionElements
+    .filter((el): el is ButtonElement => el.type === "button")
+    .sort((a, b) => b.x - a.x)[0];
+  const maxX = Math.max(
+    24,
+    Math.round((ctaElement?.x ?? frameWidth - 24) - linkWidth - 20),
+  );
+  const linkX = Math.min(maxX, Math.round(rightmostLinkEdge + 20));
+
+  return {
+    ...createTextElement(linkX, linkY, linkWidth, linkHeight),
+    name: label,
+    content: label,
+    fontSize: 14,
+    fontWeight: "medium",
+    color: "#94a3b8",
+    textAlign: "center",
+    sectionId,
+    xPct: linkX / frameWidth,
+    widthPct: linkWidth / frameWidth,
+    mobile: { visible: false },
+  };
+}
+
 async function readJson<T>(r: Response): Promise<T | null> {
   return r.json().catch(() => null);
 }
@@ -160,7 +219,9 @@ function getWorkspaceBounds(ws: EditorWorkspaceDocument) {
 
   const left = Math.min(...frames.map((frame) => frame.x));
   const top = Math.min(...frames.map((frame) => frame.y));
-  const right = Math.max(...frames.map((frame) => frame.x + frame.width));
+  const right = Math.max(
+    ...frames.map((frame) => frame.x + getFrameWidthForViewport(frame.viewport ?? "desktop")),
+  );
   const bottom = Math.max(
     ...frames.map((frame) => frame.y + frame.height + FRAME_HEADER_HEIGHT),
   );
@@ -186,7 +247,7 @@ function shouldMountFrame(frame: EditorFrameLayout, camera: EditorWorkspaceDocum
   const margin = 400;
   const l = camera.x + frame.x * camera.zoom;
   const t = camera.y + frame.y * camera.zoom;
-  const w = frame.width * camera.zoom;
+  const w = getFrameWidthForViewport(frame.viewport ?? "desktop") * camera.zoom;
   const h = (frame.height + FRAME_HEADER_HEIGHT) * camera.zoom;
   return l + w >= -margin && t + h >= -margin && l <= vp.width + margin && t <= vp.height + margin;
 }
@@ -474,7 +535,7 @@ function ElementInspector({
             ))
           )}
         </div>
-        <div className="mt-2">
+        <div className="mt-2 space-y-2">
           <NumberRow
             label="Opacity"
             max={1}
@@ -482,6 +543,17 @@ function ElementInspector({
             step={0.01}
             value={element.opacity}
             onChange={(v) => change({ opacity: v })}
+          />
+          <SelectRow
+            label="On mobile"
+            value={element.mobile?.visible === false ? "hidden" : "visible"}
+            options={[
+              { label: "Visible", value: "visible" },
+              { label: "Hidden",  value: "hidden"  },
+            ]}
+            onChange={(v) =>
+              change({ mobile: { ...element.mobile, visible: v !== "hidden" } })
+            }
           />
         </div>
       </div>
@@ -671,19 +743,30 @@ function ElementInspector({
 function SectionInspector({
   section,
   allSections,
+  currentElements,
   onSectionChange,
   onSectionDelete,
   onSectionMove,
+  onAddNavbarLink,
 }: {
   section: PageSectionInstance;
   allSections: PageSectionInstance[];
+  currentElements: FreeElement[];
   onSectionChange: (id: string, props: Record<string, unknown>) => void;
   onSectionDelete: (id: string) => void;
   onSectionMove: (id: string, dir: "up" | "down") => void;
+  onAddNavbarLink: (sectionId: string) => void;
 }) {
   const definition = getSectionDefinition(section.type);
   const props = mergeSectionProps(definition.defaultProps, section.props);
   const idx = allSections.findIndex((s) => s.id === section.id);
+  const navbarDesktopLinks = currentElements.filter(
+    (el) => el.sectionId === section.id && el.type === "text" && el.name !== "Logo",
+  ).length;
+  const filledMobileSlots = NAVBAR_LINK_SLOTS.filter(({ labelKey }) => {
+    const value = props[labelKey];
+    return typeof value === "string" && value.trim().length > 0;
+  }).length;
 
   return (
     <div className="space-y-4">
@@ -709,6 +792,52 @@ function SectionInspector({
           </button>
         </div>
       </div>
+
+      {section.type === "navbar" && (
+        <div className="space-y-3 rounded-2xl border border-[#4d8dff]/20 bg-[#4d8dff]/7 p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8db6ff]">
+                Desktop nav items
+              </p>
+              <p className="mt-1 text-xs leading-5 text-slate-300">
+                Add a new canvas link, then drag, duplicate, style, or connect it like any other element.
+              </p>
+              <p className="mt-2 text-[11px] text-slate-400">
+                Desktop links: {navbarDesktopLinks} • Mobile menu slots filled: {filledMobileSlots}/6
+              </p>
+            </div>
+            <button
+              className="shrink-0 rounded-xl border border-[#4d8dff]/35 bg-[#4d8dff]/14 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#4d8dff]/22"
+              onClick={() => onAddNavbarLink(section.id)}
+              type="button"
+            >
+              Add nav link
+            </button>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#0b1220] p-3">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500">
+                  Mobile navbar preview
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Click the hamburger here to preview the live mobile menu while editing its colors, links, and CTA below.
+                </p>
+              </div>
+              <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-300">
+                390px
+              </span>
+            </div>
+            <div className="overflow-hidden rounded-[22px] border border-white/10 bg-slate-950 shadow-[0_20px_60px_rgba(15,23,42,0.35)]">
+              <div className="mx-auto w-[390px] max-w-full bg-slate-950">
+                <NavbarSection {...props} viewport="mobile" />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <InspectorFields
         fields={definition.inspectorFields}
@@ -736,6 +865,14 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   const skipInitialWorkspaceSyncRef = useRef(true);
   const loadingPageSourcesRef = useRef<Record<string, boolean>>({});
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  // Per-page undo/redo stacks (not state — avoids render on every history push)
+  const pageHistoriesRef = useRef<Record<string, { past: CanvasPageSource[]; future: CanvasPageSource[] }>>({});
+  // Snapshot taken at the start of a drag/resize so we can push it to history on commit
+  const preInteractionRef = useRef<Record<string, CanvasPageSource>>({});
+  // Copy/paste clipboard
+  const clipboardRef = useRef<FreeElement | null>(null);
+  // Mirrors pageSources so history callbacks can read current values without stale closures
+  const pageSourcesRef = useRef<Record<string, CanvasPageSource>>({});
 
   const [pages, setPages] = useState<PageSummary[]>(sortPages(initialPages));
   const [workspace, setWorkspace] = useState<EditorWorkspaceDocument>(initialWorkspace);
@@ -848,8 +985,64 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   useEffect(() => {
     function down(e: KeyboardEvent) {
       if (e.code === "Space" && !isTypingTarget(e.target)) { e.preventDefault(); setSpacePanning(true); }
-      // Tool shortcuts
+      // Tool shortcuts — skip when typing
       if (isTypingTarget(e.target)) return;
+
+      const ctrl = e.ctrlKey || e.metaKey;
+
+      // ── Undo / Redo ──────────────────────────────────────────────────────────
+      if (ctrl && !e.shiftKey && e.key === "z") {
+        e.preventDefault();
+        if (selectedPageId) undo(selectedPageId);
+        return;
+      }
+      if (ctrl && ((e.shiftKey && e.key === "z") || (!e.shiftKey && e.key === "y"))) {
+        e.preventDefault();
+        if (selectedPageId) redo(selectedPageId);
+        return;
+      }
+
+      // ── Copy / Paste ─────────────────────────────────────────────────────────
+      if (ctrl && e.key === "c" && selectedElementId && selectedPageId) {
+        const el = pageSourcesRef.current[selectedPageId]?.elements.find((el) => el.id === selectedElementId);
+        if (el) clipboardRef.current = el;
+        return;
+      }
+      if (ctrl && e.key === "v" && selectedPageId) {
+        const template = clipboardRef.current;
+        if (!template) return;
+        const frameW = workspace.frames[selectedPageId]?.width ?? 1440;
+        const newEl: FreeElement = {
+          ...template,
+          id: crypto.randomUUID(),
+          name: template.name + " copy",
+          x: template.x + 20,
+          y: template.y + 20,
+          ...(template.xPct !== undefined ? { xPct: template.xPct + 20 / frameW } : {}),
+        };
+        handleElementCreate(selectedPageId, newEl);
+        setSelectedElementId(newEl.id);
+        return;
+      }
+
+      // ── Arrow nudge ──────────────────────────────────────────────────────────
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && selectedElementId && selectedPageId) {
+        e.preventDefault();
+        const delta = e.shiftKey ? 10 : 1;
+        const dx = e.key === "ArrowLeft" ? -delta : e.key === "ArrowRight" ? delta : 0;
+        const dy = e.key === "ArrowUp" ? -delta : e.key === "ArrowDown" ? delta : 0;
+        const source = pageSourcesRef.current[selectedPageId];
+        const el = source?.elements.find((el) => el.id === selectedElementId);
+        if (el) {
+          const frameW = workspace.frames[selectedPageId]?.width ?? 1440;
+          const updates: Partial<FreeElement> = { x: el.x + dx, y: el.y + dy };
+          if (el.sectionId && el.xPct !== undefined) updates.xPct = (el.x + dx) / frameW;
+          handleElementChange(selectedPageId, selectedElementId, updates);
+        }
+        return;
+      }
+
+      // ── Tool shortcuts ───────────────────────────────────────────────────────
       if (e.key === "v" || e.key === "V") setActiveTool("select");
       if (e.key === "h" || e.key === "H") setActiveTool("hand");
       if (e.key === "r" || e.key === "R") setActiveTool("rectangle");
@@ -859,7 +1052,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
       if (e.key === "=" || e.key === "+") { e.preventDefault(); zoomBy(1.2); }
       if (e.key === "-") { e.preventDefault(); zoomBy(1 / 1.2); }
       if (e.key === "0") { e.preventDefault(); fitAllPages(); }
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedElementId && !isTypingTarget(e.target)) {
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedElementId) {
         deleteSelectedElement();
       }
     }
@@ -867,7 +1060,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
-  }, [selectedElementId, selectedPageId, viewportSize.width, viewportSize.height, workspace.camera.zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedElementId, selectedPageId, viewportSize.width, viewportSize.height, workspace.camera.zoom, workspace.frames]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ─── Workspace auto-save ─────────────────────────────────────────────────────
   useEffect(() => {
@@ -893,6 +1086,9 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     return () => window.clearTimeout(t);
   }, [notice]);
 
+  // ─── Keep pageSourcesRef in sync (avoids stale closures in history callbacks) ─
+  useEffect(() => { pageSourcesRef.current = pageSources; }, [pageSources]);
+
   // ─── Page source save ─────────────────────────────────────────────────────────
   const scheduleSourceSave = useCallback((pageId: string, source: CanvasPageSource) => {
     if (saveTimers.current[pageId]) clearTimeout(saveTimers.current[pageId]);
@@ -906,15 +1102,72 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     }, 800);
   }, []);
 
-  const updatePageSource = useCallback((pageId: string, updater: (s: CanvasPageSource) => CanvasPageSource) => {
+  const updatePageSource = useCallback((
+    pageId: string,
+    updater: (s: CanvasPageSource) => CanvasPageSource,
+    opts: { skipHistory?: boolean } = {},
+  ) => {
     setPageSources((prev) => {
       const current = prev[pageId];
       if (!current) return prev;
+      if (!opts.skipHistory) {
+        const hist = pageHistoriesRef.current[pageId] ?? { past: [], future: [] };
+        pageHistoriesRef.current[pageId] = {
+          past: [...hist.past.slice(-49), current],
+          future: [],
+        };
+      }
       const next = updater(current);
       scheduleSourceSave(pageId, next);
       return { ...prev, [pageId]: next };
     });
   }, [scheduleSourceSave]);
+
+  // ─── Undo / Redo ─────────────────────────────────────────────────────────────
+  const undo = useCallback((pageId: string) => {
+    const hist = pageHistoriesRef.current[pageId];
+    if (!hist?.past.length) return;
+    const current = pageSourcesRef.current[pageId];
+    if (!current) return;
+    const prev = hist.past[hist.past.length - 1];
+    pageHistoriesRef.current[pageId] = {
+      past: hist.past.slice(0, -1),
+      future: [current, ...hist.future],
+    };
+    setPageSources((s) => ({ ...s, [pageId]: prev }));
+    scheduleSourceSave(pageId, prev);
+  }, [scheduleSourceSave]);
+
+  const redo = useCallback((pageId: string) => {
+    const hist = pageHistoriesRef.current[pageId];
+    if (!hist?.future.length) return;
+    const current = pageSourcesRef.current[pageId];
+    if (!current) return;
+    const next = hist.future[0];
+    pageHistoriesRef.current[pageId] = {
+      past: [...hist.past, current],
+      future: hist.future.slice(1),
+    };
+    setPageSources((s) => ({ ...s, [pageId]: next }));
+    scheduleSourceSave(pageId, next);
+  }, [scheduleSourceSave]);
+
+  // ─── Pre-interaction snapshot helpers (for drag/resize history granularity) ──
+  const handleElementDragStart = useCallback((pageId: string) => {
+    const current = pageSourcesRef.current[pageId];
+    if (current) preInteractionRef.current[pageId] = current;
+  }, []);
+
+  const handleElementDragCommit = useCallback((pageId: string) => {
+    const before = preInteractionRef.current[pageId];
+    if (!before) return;
+    const hist = pageHistoriesRef.current[pageId] ?? { past: [], future: [] };
+    pageHistoriesRef.current[pageId] = {
+      past: [...hist.past.slice(-49), before],
+      future: [],
+    };
+    delete preInteractionRef.current[pageId];
+  }, []);
 
   // ─── Element operations ──────────────────────────────────────────────────────
   function handleElementSelect(elementId: string | null) {
@@ -927,13 +1180,18 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     if (sectionId) setSelectedElementId(null);
   }
 
-  const handleElementChange = useCallback((pageId: string, elementId: string, updates: Partial<FreeElement>) => {
+  const handleElementChange = useCallback((
+    pageId: string,
+    elementId: string,
+    updates: Partial<FreeElement>,
+    opts: { skipHistory?: boolean } = {},
+  ) => {
     updatePageSource(pageId, (s) => ({
       ...s,
       elements: s.elements.map((el) =>
         el.id === elementId ? { ...el, ...updates } as FreeElement : el,
       ),
-    }));
+    }), opts);
   }, [updatePageSource]);
 
   const handleElementCreate = useCallback((pageId: string, element: FreeElement) => {
@@ -990,6 +1248,61 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     });
   }
 
+  function handleAddNavbarLink(sectionId: string) {
+    if (!selectedPageId || !currentSource) return;
+
+    const frameWidth = workspace.frames[selectedPageId]?.width ?? 1440;
+    let createdLinkId: string | null = null;
+
+    updatePageSource(selectedPageId, (s) => {
+      const section = s.sections.find((sec) => sec.id === sectionId);
+      if (!section || section.type !== "navbar") return s;
+
+      const existingDesktopLinks = s.elements.filter(
+        (el) => el.sectionId === sectionId && el.type === "text" && el.name !== "Logo",
+      );
+      const nextLabel = `Link ${existingDesktopLinks.length + 1}`;
+      const newLink = createNavbarDesktopLink(
+        sectionId,
+        frameWidth,
+        s.elements,
+        nextLabel,
+      );
+      createdLinkId = newLink.id;
+
+      const emptyMobileSlot = NAVBAR_LINK_SLOTS.find(({ labelKey }) => {
+        const value = section.props[labelKey];
+        return typeof value !== "string" || value.trim().length === 0;
+      });
+      const nextProps = emptyMobileSlot
+        ? {
+            ...section.props,
+            [emptyMobileSlot.labelKey]: nextLabel,
+            [emptyMobileSlot.hrefKey]: "#",
+          }
+        : section.props;
+
+      return {
+        ...s,
+        sections: s.sections.map((sec) =>
+          sec.id === sectionId ? { ...sec, props: nextProps } : sec,
+        ),
+        elements: [
+          ...s.elements,
+          {
+            ...newLink,
+            zIndex: Math.max(0, ...s.elements.map((el) => el.zIndex)) + 1,
+          },
+        ],
+      };
+    });
+
+    if (createdLinkId) {
+      setSelectedElementId(createdLinkId);
+      setSelectedSectionId(null);
+    }
+  }
+
   function insertSection(type: SectionTypeId, position: "above" | "below" | "end") {
     if (!selectedPageId) return;
     const section = createSectionInstance(type);
@@ -1003,7 +1316,20 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
       } else {
         nextSections = [...s.sections.slice(0, idx + 1), section, ...s.sections.slice(idx + 1)];
       }
-      return { ...s, sections: nextSections };
+
+      // Navbar: auto-seed logo + nav links + CTA as canvas elements
+      let nextElements = s.elements;
+      if (type === "navbar") {
+        const frameW = workspace.frames[selectedPageId]?.width ?? 1440;
+        const maxZ   = s.elements.length > 0 ? Math.max(...s.elements.map((e) => e.zIndex)) : 0;
+        const seeds  = createNavbarSeedElements(section.id, frameW).map((el, i) => ({
+          ...el,
+          zIndex: maxZ + i + 1,
+        }));
+        nextElements = [...s.elements, ...seeds];
+      }
+
+      return { ...s, sections: nextSections, elements: nextElements };
     });
     setSelectedSectionId(section.id);
     setSectionLibraryOpen(false);
@@ -1256,6 +1582,13 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
         },
       };
     });
+  }
+
+  function setFrameViewport(pageId: string, vp: FrameViewportPreset) {
+    setWorkspace((ws) => ({
+      ...ws,
+      frames: { ...ws.frames, [pageId]: { ...ws.frames[pageId], viewport: vp } },
+    }));
   }
 
   function tidyPageFrames() {
@@ -1530,12 +1863,15 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                 const mounted = shouldMountFrame(frame, workspace.camera, viewportSize);
                 const selected = selectedPageId === page.id;
                 const source = pageSources[pageId];
+                const viewportPreset = frame.viewport ?? "desktop";
+                const renderedFrameWidth = getFrameWidthForViewport(viewportPreset);
+                const previewHref = `/admin/preview/${page.id}?viewport=${viewportPreset}`;
 
                 return (
                   <div
                     key={page.id}
                     className="absolute"
-                    style={{ left: frame.x, top: frame.y, width: frame.width, zIndex: frame.zIndex }}
+                    style={{ left: frame.x, top: frame.y, width: renderedFrameWidth, zIndex: frame.zIndex }}
                   >
                     <div
                       className={cn(
@@ -1567,6 +1903,31 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
+                          {/* Viewport toggle: Desktop / Tablet / Mobile */}
+                          <div
+                            className="flex items-center gap-0.5 rounded-full border border-black/8 bg-black/5 p-0.5"
+                            data-frame-action="true"
+                          >
+                            {(["desktop", "tablet", "mobile"] as FrameViewportPreset[]).map((vp) => {
+                              const label = FRAME_VIEWPORTS[vp].shortLabel;
+                              const active = viewportPreset === vp;
+                              return (
+                                <button
+                                  key={vp}
+                                  className={cn(
+                                    "h-6 w-6 rounded-full text-[10px] font-bold transition",
+                                    active ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800",
+                                  )}
+                                  data-frame-action="true"
+                                  onClick={(e) => { e.stopPropagation(); setFrameViewport(page.id, vp); }}
+                                  title={`${vp.charAt(0).toUpperCase() + vp.slice(1)} viewport`}
+                                  type="button"
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
                           <span className={cn("rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]",
                             page.status === "published" ? "bg-emerald-500/14 text-emerald-800" : "bg-slate-200 text-slate-700")}>
                             {page.status}
@@ -1581,14 +1942,16 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                             <Icon className="h-4 w-4" d={ICONS.plus} />
                           </button>
                           <a
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition hover:bg-black/5 hover:text-slate-900"
+                            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-black/5 hover:text-slate-900"
                             data-frame-action="true"
-                            href={`/${page.slug === "home" ? "" : page.slug}`}
+                            href={previewHref}
                             rel="noreferrer"
                             target="_blank"
+                            title="Open live preview"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <Icon className="h-4 w-4" d={ICONS.eye} />
+                            <span>Preview</span>
                           </a>
                         </div>
                       </div>
@@ -1607,30 +1970,37 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                             <p className="text-xs text-slate-400">Loading…</p>
                           </div>
                         ) : (
-                          <CanvasFrame
-                            activeTool={effectiveTool}
-                            pages={pages}
-                            selectedElementId={selectedPageId === pageId ? selectedElementId : null}
-                            selectedSectionId={selectedPageId === pageId ? selectedSectionId : null}
-                            source={source}
-                            zoom={workspace.camera.zoom}
-                            onElementChange={(elementId, updates) =>
-                              handleElementChange(pageId, elementId, updates)
-                            }
-                            onElementCreate={(element) => {
-                              selectFrame(pageId);
-                              handleElementCreate(pageId, element);
-                            }}
-                            onElementSelect={(id) => {
-                              selectFrame(pageId);
-                              handleElementSelect(id);
-                            }}
-                            onSectionSelect={(id) => {
-                              selectFrame(pageId);
-                              handleSectionSelect(id);
-                            }}
-                            onHeightChange={(h) => handleFrameHeightChange(pageId, h)}
-                          />
+                          <div className="mx-auto transition-[width]" style={{ width: renderedFrameWidth }}>
+                            <CanvasFrame
+                              activeTool={effectiveTool}
+                              pages={pages}
+                              selectedElementId={selectedPageId === pageId ? selectedElementId : null}
+                              selectedSectionId={selectedPageId === pageId ? selectedSectionId : null}
+                              source={source}
+                              viewport={viewportPreset}
+                              zoom={workspace.camera.zoom}
+                              onElementChange={(elementId, updates) =>
+                                handleElementChange(pageId, elementId, updates, { skipHistory: true })
+                              }
+                              onElementCreate={(element) => {
+                                selectFrame(pageId);
+                                handleElementCreate(pageId, element);
+                              }}
+                              onElementSelect={(id) => {
+                                selectFrame(pageId);
+                                handleElementSelect(id);
+                              }}
+                              onSectionSelect={(id) => {
+                                selectFrame(pageId);
+                                handleSectionSelect(id);
+                              }}
+                              onElementDragStart={() => handleElementDragStart(pageId)}
+                              onElementDragCommit={() => handleElementDragCommit(pageId)}
+                              onElementResizeStart={() => handleElementDragStart(pageId)}
+                              onElementResizeCommit={() => handleElementDragCommit(pageId)}
+                              onHeightChange={(h) => handleFrameHeightChange(pageId, h)}
+                            />
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1783,7 +2153,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                 frameWidth={workspace.frames[selectedPageId ?? ""]?.width ?? 1440}
                 onElementChange={(updates) =>
                   selectedPageId
-                    ? handleElementChange(selectedPageId, selectedElement.id, updates)
+                    ? handleElementChange(selectedPageId, selectedElement.id, updates, {})
                     : undefined
                 }
                 onElementDelete={deleteSelectedElement}
@@ -1795,9 +2165,11 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
               <SectionInspector
                 section={selectedSection}
                 allSections={currentSource.sections}
+                currentElements={currentSource.elements}
                 onSectionChange={handleSectionChange}
                 onSectionDelete={handleSectionDelete}
                 onSectionMove={handleSectionMove}
+                onAddNavbarLink={handleAddNavbarLink}
               />
             )}
 

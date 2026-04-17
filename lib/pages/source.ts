@@ -145,3 +145,86 @@ export function createElement(
     case "button": return createButtonElement(x, y, width, height);
   }
 }
+
+// ─── Navbar seed elements ─────────────────────────────────────────────────────
+// When a Navbar section is inserted, call this to create the starter desktop
+// elements (logo, nav links, CTA button) scoped to that section.
+// All elements are marked mobile.visible = false so they hide on ≤ 767px —
+// the NavbarSection hamburger dropdown handles mobile navigation instead.
+
+export function createNavbarSeedElements(
+  sectionId: string,
+  containerWidth: number,
+): FreeElement[] {
+  const navH  = 72;          // default navbar height
+  const pxLeft  = 24;         // left padding matches NAVBAR_DEFAULTS.paddingX
+  const pxRight = 24;
+
+  // ── Logo ──────────────────────────────────────────────────────────────────
+  const logoW = 110;
+  const logoH = 36;
+  const logoX = pxLeft;
+  const logoY = Math.round((navH - logoH) / 2);
+  const logo: FreeElement = {
+    ...createTextElement(logoX, logoY, logoW, logoH),
+    name:       "Logo",
+    content:    "Brand",
+    fontSize:   20,
+    fontWeight: "semibold",
+    color:      "#ffffff",
+    sectionId,
+    xPct:       logoX / containerWidth,
+    widthPct:   logoW / containerWidth,
+    mobile:     { visible: false },
+  };
+
+  // ── Nav links — centred in the bar ────────────────────────────────────────
+  const linkLabels = ["Home", "About", "Services"];
+  const linkW = 80;
+  const linkH = 32;
+  const linkY = Math.round((navH - linkH) / 2);
+  // Spread three links symmetrically around the centre
+  const centreX   = containerWidth / 2;
+  const linkGap   = 20;
+  const totalLinkW = linkLabels.length * linkW + (linkLabels.length - 1) * linkGap;
+  const linkStartX = Math.round(centreX - totalLinkW / 2);
+
+  const navLinks: FreeElement[] = linkLabels.map((label, i) => {
+    const lx = linkStartX + i * (linkW + linkGap);
+    return {
+      ...createTextElement(lx, linkY, linkW, linkH),
+      name:       label,
+      content:    label,
+      fontSize:   14,
+      fontWeight: "medium",
+      color:      "#94a3b8",
+      textAlign:  "center" as const,
+      sectionId,
+      xPct:       lx / containerWidth,
+      widthPct:   linkW / containerWidth,
+      mobile:     { visible: false },
+    };
+  });
+
+  // ── CTA button — flush right ──────────────────────────────────────────────
+  const ctaW = 138;
+  const ctaH = 40;
+  const ctaX = containerWidth - pxRight - ctaW;
+  const ctaY = Math.round((navH - ctaH) / 2);
+  const cta: FreeElement = {
+    ...createButtonElement(ctaX, ctaY, ctaW, ctaH),
+    name:       "CTA Button",
+    label:      "Get started",
+    fill:       "#3b82f6",
+    textColor:  "#ffffff",
+    borderRadius: 99,
+    fontSize:   14,
+    fontWeight: "semibold",
+    sectionId,
+    xPct:       ctaX / containerWidth,
+    widthPct:   ctaW / containerWidth,
+    mobile:     { visible: false },
+  };
+
+  return [logo, ...navLinks, cta];
+}

@@ -16,7 +16,7 @@ import type {
   TextElement,
 } from "@/lib/pages/types";
 import { createElement } from "@/lib/pages/source";
-import type { EditorCanvasTool } from "@/lib/editor/types";
+import type { EditorCanvasTool, FrameViewportPreset } from "@/lib/editor/types";
 import { isDrawTool, drawToolToElementType } from "@/lib/editor/types";
 import type { PageSummary } from "@/lib/pages/types";
 
@@ -55,12 +55,22 @@ export interface CanvasFrameProps {
   activeTool: EditorCanvasTool;
   selectedElementId: string | null;
   selectedSectionId: string | null;
+  /** Current viewport preset — controls display width + mobile dimming */
+  viewport?: FrameViewportPreset;
   zoom: number;
   pages: PageSummary[];
   onElementSelect: (elementId: string | null) => void;
   onSectionSelect: (sectionId: string | null) => void;
   onElementChange: (elementId: string, updates: Partial<FreeElement>) => void;
   onElementCreate: (element: FreeElement) => void;
+  /** Called on pointer-down when a drag is about to begin — use to snapshot pre-drag state */
+  onElementDragStart?: (elementId: string) => void;
+  /** Called on pointer-up after dragging — use to commit to undo history */
+  onElementDragCommit?: (elementId: string) => void;
+  /** Called on pointer-down when a resize is about to begin — use to snapshot pre-resize state */
+  onElementResizeStart?: (elementId: string) => void;
+  /** Called on pointer-up after resizing — use to commit to undo history */
+  onElementResizeCommit?: (elementId: string) => void;
   onHeightChange: (height: number) => void;
 }
 
@@ -83,13 +93,13 @@ const HANDLE_POSITIONS: Record<
   ResizeHandle,
   { left: string; top: string; cursor: string }
 > = {
-  nw: { left: "0%", top: "0%", cursor: "nw-resize" },
-  n:  { left: "50%", top: "0%", cursor: "n-resize" },
-  ne: { left: "100%", top: "0%", cursor: "ne-resize" },
-  w:  { left: "0%", top: "50%", cursor: "w-resize" },
-  e:  { left: "100%", top: "50%", cursor: "e-resize" },
-  sw: { left: "0%", top: "100%", cursor: "sw-resize" },
-  s:  { left: "50%", top: "100%", cursor: "s-resize" },
+  nw: { left: "0%",   top: "0%",   cursor: "nw-resize" },
+  n:  { left: "50%",  top: "0%",   cursor: "n-resize"  },
+  ne: { left: "100%", top: "0%",   cursor: "ne-resize" },
+  w:  { left: "0%",   top: "50%",  cursor: "w-resize"  },
+  e:  { left: "100%", top: "50%",  cursor: "e-resize"  },
+  sw: { left: "0%",   top: "100%", cursor: "sw-resize" },
+  s:  { left: "50%",  top: "100%", cursor: "s-resize"  },
   se: { left: "100%", top: "100%", cursor: "se-resize" },
 };
 
@@ -108,7 +118,7 @@ function applyResize(
   let width = state.startWidth;
   let height = state.startHeight;
 
-  if (h.includes("e")) width = Math.max(10, state.startWidth + dx);
+  if (h.includes("e")) width  = Math.max(10, state.startWidth  + dx);
   if (h.includes("s")) height = Math.max(10, state.startHeight + dy);
   if (h.includes("w")) {
     const newWidth = Math.max(10, state.startWidth - dx);
@@ -124,14 +134,13 @@ function applyResize(
   return { x, y, width, height };
 }
 
-// ─── Element renderer ─────────────────────────────────────────────────────────
+// ─── Element renderers ────────────────────────────────────────────────────────
 
 function RectangleRenderer({ el }: { el: RectangleElement }) {
   return (
     <div
       style={{
-        width: "100%",
-        height: "100%",
+        width: "100%", height: "100%",
         background: el.fill,
         border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
         borderRadius: el.borderRadius,
@@ -149,8 +158,7 @@ function TextRenderer({ el }: { el: TextElement }) {
   return (
     <div
       style={{
-        width: "100%",
-        height: "100%",
+        width: "100%", height: "100%",
         fontSize: el.fontSize,
         fontWeight: weightMap[el.fontWeight] ?? 400,
         color: el.color,
@@ -172,17 +180,12 @@ function ImageRenderer({ el }: { el: ImageElement }) {
     return (
       <div
         style={{
-          width: "100%",
-          height: "100%",
+          width: "100%", height: "100%",
           borderRadius: el.borderRadius,
           opacity: el.opacity,
           background: "#e2e8f0",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          color: "#94a3b8",
-          fontSize: 12,
-          fontFamily: "sans-serif",
+          display: "flex", alignItems: "center", justifyContent: "center",
+          color: "#94a3b8", fontSize: 12, fontFamily: "sans-serif",
         }}
       >
         Image
@@ -194,8 +197,7 @@ function ImageRenderer({ el }: { el: ImageElement }) {
       alt={el.alt}
       src={el.src}
       style={{
-        width: "100%",
-        height: "100%",
+        width: "100%", height: "100%",
         objectFit: el.objectFit,
         borderRadius: el.borderRadius,
         opacity: el.opacity,
@@ -212,17 +214,14 @@ function ButtonRenderer({ el }: { el: ButtonElement }) {
   return (
     <div
       style={{
-        width: "100%",
-        height: "100%",
+        width: "100%", height: "100%",
         background: el.fill,
         color: el.textColor,
         borderRadius: el.borderRadius,
         fontSize: el.fontSize,
         fontWeight: weightMap[el.fontWeight] ?? 600,
         opacity: el.opacity,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
+        display: "flex", alignItems: "center", justifyContent: "center",
         border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
         boxSizing: "border-box",
         cursor: "default",
@@ -238,22 +237,24 @@ function ButtonRenderer({ el }: { el: ButtonElement }) {
 function ElementRenderer({ el }: { el: FreeElement }) {
   switch (el.type) {
     case "rectangle": return <RectangleRenderer el={el} />;
-    case "text": return <TextRenderer el={el} />;
-    case "image": return <ImageRenderer el={el} />;
-    case "button": return <ButtonRenderer el={el} />;
+    case "text":      return <TextRenderer el={el} />;
+    case "image":     return <ImageRenderer el={el} />;
+    case "button":    return <ButtonRenderer el={el} />;
   }
 }
 
-// ─── Section renderer ─────────────────────────────────────────────────────────
+// ─── Section wrapper ──────────────────────────────────────────────────────────
 
 function SectionWrapper({
   section,
   isSelected,
+  viewport,
   onClick,
   children,
 }: {
   section: PageSectionInstance;
   isSelected: boolean;
+  viewport?: FrameViewportPreset;
   onClick: (event: React.MouseEvent<HTMLDivElement>) => void;
   children?: React.ReactNode;
 }) {
@@ -274,8 +275,7 @@ function SectionWrapper({
       data-section-type={section.type}
       onClick={onClick}
     >
-      {definition.render(props)}
-      {/* Section-scoped free elements, positioned relative to this section */}
+      {definition.render(props, { viewport })}
       {children}
     </div>
   );
@@ -288,21 +288,45 @@ export function CanvasFrame({
   activeTool,
   selectedElementId,
   selectedSectionId,
+  viewport = "desktop",
   zoom,
   onElementSelect,
   onSectionSelect,
   onElementChange,
   onElementCreate,
+  onElementDragStart,
+  onElementDragCommit,
+  onElementResizeStart,
+  onElementResizeCommit,
   onHeightChange,
 }: CanvasFrameProps) {
   const contentRef = useRef<HTMLDivElement>(null);
-  const drawStateRef = useRef<DrawState | null>(null);
-  const dragStateRef = useRef<DragState | null>(null);
+  const drawStateRef   = useRef<DrawState | null>(null);
+  const dragStateRef   = useRef<DragState | null>(null);
   const resizeStateRef = useRef<ResizeState | null>(null);
   const sectionMetricsRef = useRef<Map<string, { top: number; height: number }>>(new Map());
   const [drawPreview, setDrawPreview] = useState<DrawState | null>(null);
 
-  // Report height changes to parent
+  // ── Inline text editing ──────────────────────────────────────────────────
+  const [editingElementId, setEditingElementId] = useState<string | null>(null);
+  const editingRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (editingElementId && editingRef.current) {
+      editingRef.current.focus();
+      editingRef.current.setSelectionRange(
+        editingRef.current.value.length,
+        editingRef.current.value.length,
+      );
+    }
+  }, [editingElementId]);
+
+  // Close editing when tool changes
+  useEffect(() => {
+    if (activeTool !== "select") setEditingElementId(null);
+  }, [activeTool]);
+
+  // ── Height observer ──────────────────────────────────────────────────────
   useEffect(() => {
     const el = contentRef.current;
     if (!el) return;
@@ -313,19 +337,17 @@ export function CanvasFrame({
     return () => observer.disconnect();
   }, [onHeightChange]);
 
-  // ─── Coordinate helper ─────────────────────────────────────────────────────
+  // ── Coordinate helper ─────────────────────────────────────────────────────
   function toLocalCoords(clientX: number, clientY: number) {
     const rect = contentRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
     return {
       x: (clientX - rect.left) / zoom,
-      y: (clientY - rect.top) / zoom,
+      y: (clientY - rect.top)  / zoom,
     };
   }
 
-  // ─── Section metrics ───────────────────────────────────────────────────────
-  // Snapshot each section's page-relative top/height so draw can detect
-  // which section the cursor is inside. Called at pointer-down before drawing.
+  // ── Section metrics ───────────────────────────────────────────────────────
   function updateSectionMetrics() {
     const container = contentRef.current;
     if (!container) return;
@@ -337,7 +359,7 @@ export function CanvasFrame({
       if (!id) return;
       const r = el.getBoundingClientRect();
       metrics.set(id, {
-        top: (r.top - containerRect.top) / zoom,
+        top:    (r.top - containerRect.top) / zoom,
         height: r.height / zoom,
       });
     });
@@ -351,11 +373,11 @@ export function CanvasFrame({
     return undefined;
   }
 
-  // ─── Canvas pointer events (draw tool) ────────────────────────────────────
+  // ── Draw tool ─────────────────────────────────────────────────────────────
   function handleCanvasPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (!isDrawTool(activeTool)) return;
     e.stopPropagation();
-    updateSectionMetrics(); // snapshot section positions before drawing
+    updateSectionMetrics();
     const { x, y } = toLocalCoords(e.clientX, e.clientY);
     drawStateRef.current = { startX: x, startY: y, currentX: x, currentY: y };
     setDrawPreview({ startX: x, startY: y, currentX: x, currentY: y });
@@ -378,16 +400,12 @@ export function CanvasFrame({
 
     const rect = drawRect(draw);
     const minSize = 8;
-
-    // Detect which section (if any) the draw landed in, then convert y to
-    // section-relative coordinates so the element is scoped to that section.
     const containerWidth = contentRef.current?.clientWidth ?? 1440;
 
     if (rect.width < minSize && rect.height < minSize) {
-      // tiny click — create with default size
       const defaultW = activeTool === "text" ? 200 : activeTool === "button" ? 140 : 160;
-      const defaultH = activeTool === "text" ? 40 : activeTool === "button" ? 44 : 160;
-      const sectionId = findSectionAtPoint(draw.startX, draw.startY);
+      const defaultH = activeTool === "text" ? 40  : activeTool === "button" ? 44  : 160;
+      const sectionId  = findSectionAtPoint(draw.startX, draw.startY);
       const sectionTop = sectionId ? (sectionMetricsRef.current.get(sectionId)?.top ?? 0) : 0;
       const el = createElement(drawToolToElementType(activeTool), draw.startX, draw.startY - sectionTop, defaultW, defaultH);
       const finalEl = sectionId
@@ -396,9 +414,9 @@ export function CanvasFrame({
       onElementCreate(finalEl);
       onElementSelect(finalEl.id);
     } else {
-      const centerX = rect.x + rect.width / 2;
-      const centerY = rect.y + rect.height / 2;
-      const sectionId = findSectionAtPoint(centerX, centerY);
+      const centerX    = rect.x + rect.width  / 2;
+      const centerY    = rect.y + rect.height / 2;
+      const sectionId  = findSectionAtPoint(centerX, centerY);
       const sectionTop = sectionId ? (sectionMetricsRef.current.get(sectionId)?.top ?? 0) : 0;
       const el = createElement(drawToolToElementType(activeTool), rect.x, rect.y - sectionTop, rect.width, rect.height);
       const finalEl = sectionId
@@ -409,22 +427,24 @@ export function CanvasFrame({
     }
   }
 
-  // ─── Element pointer events (drag / select) ────────────────────────────────
+  // ── Element drag ──────────────────────────────────────────────────────────
   function handleElementPointerDown(
     e: React.PointerEvent<HTMLDivElement>,
     elementId: string,
   ) {
     if (activeTool !== "select") return;
+    if (editingElementId === elementId) return; // let textarea handle events
     e.stopPropagation();
     onElementSelect(elementId);
+    onElementDragStart?.(elementId);
     const el = source.elements.find((el) => el.id === elementId);
     if (!el) return;
     dragStateRef.current = {
       elementId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startElemX: el.x,
-      startElemY: el.y,
+      startElemX:   el.x,
+      startElemY:   el.y,
     };
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
   }
@@ -432,10 +452,10 @@ export function CanvasFrame({
   function handleElementPointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const drag = dragStateRef.current;
     if (!drag) return;
-    const dx = (e.clientX - drag.startClientX) / zoom;
-    const dy = (e.clientY - drag.startClientY) / zoom;
+    const dx   = (e.clientX - drag.startClientX) / zoom;
+    const dy   = (e.clientY - drag.startClientY) / zoom;
     const newX = Math.round(drag.startElemX + dx);
-    const el = source.elements.find((el) => el.id === drag.elementId);
+    const el   = source.elements.find((el) => el.id === drag.elementId);
     const updates: Partial<FreeElement> = { x: newX, y: Math.round(drag.startElemY + dy) };
     if (el?.sectionId) {
       const containerWidth = contentRef.current?.clientWidth ?? 1440;
@@ -445,27 +465,29 @@ export function CanvasFrame({
   }
 
   function handleElementPointerUp() {
-    dragStateRef.current = null;
+    const drag = dragStateRef.current;
+    if (drag) {
+      onElementDragCommit?.(drag.elementId);
+      dragStateRef.current = null;
+    }
   }
 
-  // ─── Resize handle pointer events ─────────────────────────────────────────
+  // ── Resize ────────────────────────────────────────────────────────────────
   function handleResizePointerDown(
     e: React.PointerEvent<HTMLDivElement>,
     elementId: string,
     handle: ResizeHandle,
   ) {
     e.stopPropagation();
+    onElementResizeStart?.(elementId);
     const el = source.elements.find((el) => el.id === elementId);
     if (!el) return;
     resizeStateRef.current = {
-      elementId,
-      handle,
+      elementId, handle,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startX: el.x,
-      startY: el.y,
-      startWidth: el.width,
-      startHeight: el.height,
+      startX: el.x, startY: el.y,
+      startWidth: el.width, startHeight: el.height,
     };
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
   }
@@ -473,38 +495,48 @@ export function CanvasFrame({
   function handleResizePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const state = resizeStateRef.current;
     if (!state) return;
-    const next = applyResize(state, e.clientX, e.clientY, zoom);
-    const newX = Math.round(next.x);
+    const next    = applyResize(state, e.clientX, e.clientY, zoom);
+    const newX    = Math.round(next.x);
     const newWidth = Math.round(next.width);
     const el = source.elements.find((el) => el.id === state.elementId);
     const updates: Partial<FreeElement> = {
-      x: newX,
-      y: Math.round(next.y),
-      width: newWidth,
-      height: Math.round(next.height),
+      x: newX, y: Math.round(next.y),
+      width: newWidth, height: Math.round(next.height),
     };
     if (el?.sectionId) {
       const containerWidth = contentRef.current?.clientWidth ?? 1440;
-      updates.xPct = newX / containerWidth;
+      updates.xPct     = newX    / containerWidth;
       updates.widthPct = newWidth / containerWidth;
     }
     onElementChange(state.elementId, updates);
   }
 
   function handleResizePointerUp() {
-    resizeStateRef.current = null;
+    const state = resizeStateRef.current;
+    if (state) {
+      onElementResizeCommit?.(state.elementId);
+      resizeStateRef.current = null;
+    }
   }
 
-  // ─── Element overlay renderer ──────────────────────────────────────────────
-  // Shared by both section-scoped and page-level element layers.
+  // ── Inline text commit ────────────────────────────────────────────────────
+  function commitTextEdit(elementId: string, value: string) {
+    onElementChange(elementId, { content: value } as Partial<FreeElement>);
+    onElementDragCommit?.(elementId); // reuse commit to push history
+    setEditingElementId(null);
+  }
+
+  // ── Element overlay renderer ──────────────────────────────────────────────
   function renderElementNode(el: FreeElement) {
     const isSelected = selectedElementId === el.id;
+    const isEditing  = editingElementId   === el.id;
     const handleSize = Math.max(6, 9 / zoom);
 
-    // Section-scoped elements use % for horizontal placement so they
-    // scale correctly when the viewport width (frame width) changes.
-    const usePct = !!(el.sectionId && el.xPct !== undefined);
-    const leftVal  = usePct ? `${(el.xPct! * 100).toFixed(3)}%` : el.x;
+    // Mobile visibility dimming
+    const mobileHidden = viewport === "mobile" && el.mobile?.visible === false;
+
+    const usePct  = !!(el.sectionId && el.xPct !== undefined);
+    const leftVal = usePct ? `${(el.xPct! * 100).toFixed(3)}%` : el.x;
     const widthVal = usePct
       ? `${((el.widthPct ?? el.width / (contentRef.current?.clientWidth ?? 1440)) * 100).toFixed(3)}%`
       : el.width;
@@ -512,62 +544,137 @@ export function CanvasFrame({
     return (
       <div
         key={el.id}
+        data-is-element="true"
+        data-element-id={el.id}
         style={{
           position: "absolute",
-          left: leftVal,
-          top: el.y,
-          width: widthVal,
+          left:   leftVal,
+          top:    el.y,
+          width:  widthVal,
           height: el.height,
           zIndex: el.zIndex + 10,
-          outline: isSelected
-            ? "2px solid #4d8dff"
-            : "1px solid transparent",
+          outline: isSelected ? "2px solid #4d8dff" : "1px solid transparent",
           outlineOffset: 1,
-          cursor: activeTool === "select" ? "move" : "default",
+          cursor: isEditing ? "text"
+                : activeTool === "select" ? "move"
+                : "default",
           userSelect: "none",
+          // Dim elements hidden on mobile so user knows they exist but won't show
+          opacity: mobileHidden ? 0.28 : 1,
+          transition: "opacity 0.15s",
         }}
-        onPointerDown={(e) => handleElementPointerDown(e, el.id)}
+        onPointerDown={(e) => {
+          if (isEditing) return;
+          handleElementPointerDown(e, el.id);
+        }}
         onPointerMove={handleElementPointerMove}
         onPointerUp={handleElementPointerUp}
         onClick={(e) => {
           e.stopPropagation();
-          if (activeTool === "select") onElementSelect(el.id);
+          if (activeTool === "select" && !isEditing) onElementSelect(el.id);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          if (el.type === "text" && activeTool === "select") {
+            setEditingElementId(el.id);
+          }
         }}
       >
-        <ElementRenderer el={el} />
-
-        {!isSelected && activeTool === "select" && (
-          <div
+        {/* ── Inline text editor ── */}
+        {isEditing && el.type === "text" ? (
+          <textarea
+            ref={editingRef}
+            defaultValue={(el as TextElement).content}
             style={{
-              position: "absolute",
-              inset: -1,
+              position:   "absolute",
+              inset:      0,
+              width:      "100%",
+              height:     "100%",
+              resize:     "none",
+              background: "transparent",
+              border:     "none",
+              outline:    "none",
+              padding:    0,
+              margin:     0,
+              fontSize:   (el as TextElement).fontSize,
+              fontWeight: ({ normal: 400, medium: 500, semibold: 600, bold: 700 } as Record<string, number>)[(el as TextElement).fontWeight] ?? 400,
+              color:      (el as TextElement).color,
+              textAlign:  (el as TextElement).textAlign,
+              lineHeight: String((el as TextElement).lineHeight),
+              overflow:   "hidden",
+              whiteSpace: "pre-wrap",
+              wordBreak:  "break-word",
+              cursor:     "text",
+              fontFamily: "inherit",
+              zIndex:     1,
+            }}
+            onBlur={(e) => commitTextEdit(el.id, e.currentTarget.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation(); // prevent canvas shortcuts while typing
+              if (e.key === "Escape") {
+                e.currentTarget.blur();
+              }
+            }}
+          />
+        ) : (
+          <ElementRenderer el={el} />
+        )}
+
+        {/* ── Hover outline ── */}
+        {!isSelected && activeTool === "select" && !isEditing && (
+          <div
+            className="element-hover-outline"
+            style={{
+              position: "absolute", inset: -1,
               border: "1px solid #4d8dff",
               borderRadius: "inherit",
               opacity: 0,
               pointerEvents: "none",
               transition: "opacity 0.1s",
             }}
-            className="element-hover-outline"
           />
         )}
 
-        {isSelected &&
+        {/* ── Mobile-hidden badge ── */}
+        {mobileHidden && (
+          <div
+            style={{
+              position: "absolute",
+              top: -18,
+              left: 0,
+              background: "#f59e0b",
+              color: "#fff",
+              fontSize: 9,
+              fontWeight: 700,
+              padding: "1px 5px",
+              borderRadius: 4,
+              pointerEvents: "none",
+              whiteSpace: "nowrap",
+              lineHeight: "14px",
+            }}
+          >
+            HIDDEN ON MOBILE
+          </div>
+        )}
+
+        {/* ── Resize handles ── */}
+        {isSelected && !isEditing &&
           (Object.entries(HANDLE_POSITIONS) as [ResizeHandle, typeof HANDLE_POSITIONS[ResizeHandle]][]).map(
             ([handle, pos]) => (
               <div
                 key={handle}
                 style={{
-                  position: "absolute",
-                  left: pos.left,
-                  top: pos.top,
-                  width: handleSize,
-                  height: handleSize,
+                  position:  "absolute",
+                  left:      pos.left,
+                  top:       pos.top,
+                  width:     handleSize,
+                  height:    handleSize,
                   background: "white",
-                  border: "2px solid #4d8dff",
+                  border:    "2px solid #4d8dff",
                   borderRadius: 2,
                   transform: "translate(-50%, -50%)",
-                  cursor: pos.cursor,
-                  zIndex: 1,
+                  cursor:    pos.cursor,
+                  zIndex:    1,
                 }}
                 onPointerDown={(e) => {
                   e.stopPropagation();
@@ -582,7 +689,7 @@ export function CanvasFrame({
     );
   }
 
-  // Group elements: section-scoped vs page-level
+  // ── Group elements ────────────────────────────────────────────────────────
   const sectionedElements = new Map<string, FreeElement[]>();
   const pageElements: FreeElement[] = [];
   for (const el of source.elements) {
@@ -606,22 +713,31 @@ export function CanvasFrame({
       }}
       onPointerDown={drawToolActive ? handleCanvasPointerDown : undefined}
       onPointerMove={drawToolActive ? handleCanvasPointerMove : undefined}
-      onPointerUp={drawToolActive ? handleCanvasPointerUp : undefined}
+      onPointerUp={drawToolActive   ? handleCanvasPointerUp   : undefined}
       onClick={
         !drawToolActive && activeTool === "select"
-          ? () => { onElementSelect(null); onSectionSelect(null); }
+          ? (e) => {
+              // Only fire if not clicking on any element or section child
+              if ((e.target as HTMLElement).closest('[data-is-element]')) return;
+              if ((e.target as HTMLElement).closest('[data-section-id]')) return;
+              onElementSelect(null);
+              onSectionSelect(null);
+            }
           : undefined
       }
     >
-      {/* ── Sections (each carries its own scoped elements) ── */}
+      {/* ── Sections ── */}
       {source.sections.map((section) => (
         <SectionWrapper
           key={section.id}
           section={section}
           isSelected={selectedSectionId === section.id}
-          onClick={(e?: React.MouseEvent) => {
-            e?.stopPropagation();
-            if (drawToolActive) return; // draw just ended — don't steal selection
+          viewport={viewport}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (drawToolActive) return;
+            // If the click was on a canvas element overlay inside this section, ignore it.
+            if ((e.target as HTMLElement).closest('[data-is-element]')) return;
             onSectionSelect(section.id);
             onElementSelect(null);
           }}
@@ -632,7 +748,7 @@ export function CanvasFrame({
         </SectionWrapper>
       ))}
 
-      {/* ── Page-level free elements (no sectionId) ── */}
+      {/* ── Page-level free elements ── */}
       {[...pageElements]
         .sort((a, b) => a.zIndex - b.zIndex)
         .map((el) => renderElementNode(el))}
@@ -643,16 +759,16 @@ export function CanvasFrame({
         return (
           <div
             style={{
-              position: "absolute",
-              left: r.x,
-              top: r.y,
-              width: Math.max(r.width, 1),
-              height: Math.max(r.height, 1),
-              border: "2px dashed #4d8dff",
+              position:  "absolute",
+              left:      r.x,
+              top:       r.y,
+              width:     Math.max(r.width, 1),
+              height:    Math.max(r.height, 1),
+              border:    "2px dashed #4d8dff",
               background: "rgba(77,141,255,0.08)",
               borderRadius: 4,
               pointerEvents: "none",
-              zIndex: 9999,
+              zIndex:    9999,
             }}
           />
         );
@@ -662,15 +778,9 @@ export function CanvasFrame({
       {source.sections.length === 0 && source.elements.length === 0 && (
         <div className="pointer-events-none flex min-h-[600px] items-center justify-center p-10">
           <div className="w-full max-w-md rounded-[28px] border border-dashed border-slate-200 bg-slate-50 px-8 py-10 text-center">
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
-              Empty page
-            </p>
-            <p className="mt-3 text-lg font-semibold tracking-tight text-slate-700">
-              Draw a shape or add a section
-            </p>
-            <p className="mt-2 text-sm leading-7 text-slate-500">
-              Pick a tool from the toolbar to start building.
-            </p>
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">Empty page</p>
+            <p className="mt-3 text-lg font-semibold tracking-tight text-slate-700">Draw a shape or add a section</p>
+            <p className="mt-2 text-sm leading-7 text-slate-500">Pick a tool from the toolbar to start building.</p>
           </div>
         </div>
       )}

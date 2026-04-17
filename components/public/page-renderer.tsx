@@ -1,5 +1,5 @@
 import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-registry";
-import type { PageDocument, FreeElement } from "@/lib/pages/types";
+import type { PageDocument, FreeElement, MobileOverride } from "@/lib/pages/types";
 import { getSourceSections, getSourceElements } from "@/lib/pages/types";
 import type { FrameViewportPreset } from "@/lib/editor/types";
 
@@ -34,7 +34,39 @@ function elementContainerStyle(el: FreeElement): React.CSSProperties {
   };
 }
 
-function renderElement(el: FreeElement) {
+// ─── Mobile CSS generation ────────────────────────────────────────────────────
+
+function buildMobileCss(mobile: MobileOverride, elId: string, usePct: boolean, containerWidth: number): string {
+  const rules: string[] = [];
+
+  if (mobile.visible === false) {
+    rules.push("display:none!important");
+  } else {
+    if (mobile.x !== undefined) {
+      if (usePct) {
+        rules.push(`left:${((mobile.x / containerWidth) * 100).toFixed(3)}%`);
+      } else {
+        rules.push(`left:${mobile.x}px`);
+      }
+    }
+    if (mobile.y !== undefined) rules.push(`top:${mobile.y}px`);
+    if (mobile.width !== undefined) {
+      if (usePct) {
+        rules.push(`width:${((mobile.width / containerWidth) * 100).toFixed(3)}%`);
+      } else {
+        rules.push(`width:${mobile.width}px`);
+      }
+    }
+    if (mobile.height !== undefined) rules.push(`height:${mobile.height}px`);
+  }
+
+  if (!rules.length) return "";
+  return `@media(max-width:767px){[data-el-id="${elId}"]{${rules.join(";")}}}\n`;
+}
+
+function renderElement(el: FreeElement, allElements?: FreeElement[]) {
+  void allElements; // reserved for future use
+
   // Resolve interaction href
   const interaction = el.interactions[0];
   const interactionHref = interaction?.action === "navigate"
@@ -44,11 +76,13 @@ function renderElement(el: FreeElement) {
     : undefined;
 
   const containerStyle = elementContainerStyle(el);
+  const elAttr = { "data-el-id": el.id } as const;
 
   if (el.type === "rectangle") {
     return (
       <div
         key={el.id}
+        {...elAttr}
         style={{
           ...containerStyle,
           background: el.fill,
@@ -81,12 +115,12 @@ function renderElement(el: FreeElement) {
     );
     if (interactionHref) {
       return (
-        <a key={el.id} href={interactionHref} style={{ ...containerStyle, textDecoration: "none" }}>
+        <a key={el.id} {...elAttr} href={interactionHref} style={{ ...containerStyle, textDecoration: "none" }}>
           {inner}
         </a>
       );
     }
-    return <div key={el.id} style={containerStyle}>{inner}</div>;
+    return <div key={el.id} {...elAttr} style={containerStyle}>{inner}</div>;
   }
 
   if (el.type === "image") {
@@ -114,12 +148,12 @@ function renderElement(el: FreeElement) {
     );
     if (interactionHref) {
       return (
-        <a key={el.id} href={interactionHref} style={containerStyle}>
+        <a key={el.id} {...elAttr} href={interactionHref} style={containerStyle}>
           {img}
         </a>
       );
     }
-    return <div key={el.id} style={containerStyle}>{img}</div>;
+    return <div key={el.id} {...elAttr} style={containerStyle}>{img}</div>;
   }
 
   if (el.type === "button") {
@@ -127,6 +161,7 @@ function renderElement(el: FreeElement) {
     return (
       <a
         key={el.id}
+        {...elAttr}
         href={href ?? "#"}
         style={{
           ...containerStyle,
@@ -199,6 +234,18 @@ export function PageRenderer({
     }
   }
 
+  // Build mobile override CSS once for all elements that need it
+  const mobileCssBlock = (() => {
+    const FRAME_W = 1440; // reference desktop width for px→% conversion
+    let css = "";
+    for (const el of elements) {
+      if (!el.mobile) continue;
+      const usePct = !!(el.sectionId && el.xPct !== undefined);
+      css += buildMobileCss(el.mobile, el.id, usePct, FRAME_W);
+    }
+    return css;
+  })();
+
   return (
     <main
       className="cms-rendered-page relative min-h-screen bg-white text-slate-950"
@@ -226,7 +273,9 @@ export function PageRenderer({
                 data-section-label={label}
                 data-section-type={section.type}
               >
-                {definition.render(props)}
+                {definition.render(props, {
+                  viewport: mode === "admin-frame" ? viewport : undefined,
+                })}
                 {/* Elements scoped to this section — positioned relative to section top */}
                 {scoped.length > 0 && (
                   <div className="pointer-events-none absolute inset-0 overflow-visible">
@@ -253,6 +302,9 @@ export function PageRenderer({
       ) : (
         <EmptyPageState />
       )}
+
+      {/* Mobile override styles (visibility / position per element) */}
+      {mobileCssBlock && <style>{mobileCssBlock}</style>}
 
       {/* Prototype fade-in transition */}
       {hasFadeTransition && mode === "public" && (
