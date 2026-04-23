@@ -21,7 +21,7 @@
           "mobileMenuBorderColor": "#1e293b",
           "mobileMenuBorderWidth": 1,
           "mobileMenuBorderRadius": 24,
-          "mobileMenuWidth": 0,
+          "mobileMenuWidth": 352,
           "mobileMenuOffsetX": 0,
           "mobileMenuOffsetY": 0,
           "mobileMenuPaddingX": 24,
@@ -30,14 +30,14 @@
           "mobileMenuShadow": "0 24px 60px rgba(15,23,42,0.35)",
           "mobileMenuAnchor": "stretch",
           "mobileMenuTextAlign": "left",
-          "mobileMenuLinkFontSize": 14,
+          "mobileMenuLinkFontSize": 24,
           "mobileMenuLinkFontWeight": "medium",
           "mobileMenuLinkPaddingY": 11,
           "mobileMenuDivider": "yes",
           "mobileMenuLinkJustify": "start",
           "mobileMenuDirection": "column",
           "mobileMenuCtaPlacement": "bottom",
-          "mobileMenuAnimation": "slide",
+          "mobileMenuAnimation": "fade",
           "mobileMenuX": 19,
           "mobileMenuY": 221,
           "hamburgerColor": "#ffffff",
@@ -84,7 +84,7 @@
           "ctaShow": "yes",
           "ctaLabel": "Get started",
           "ctaHref": "#",
-          "ctaBg": "#3b82f6",
+          "ctaBg": "#0e2449",
           "ctaColor": "#ffffff",
           "ctaBorderRadius": 99,
           "ctaPaddingX": 18,
@@ -222,5 +222,5 @@
     ]
   },
   "createdAt": "2026-04-15T15:34:58.926Z",
-  "updatedAt": "2026-04-23T16:37:26.991Z"
+  "updatedAt": "2026-04-23T16:39:58.196Z"
 }
