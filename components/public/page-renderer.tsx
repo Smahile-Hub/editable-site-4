@@ -1,5 +1,10 @@
 import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-registry";
-import type { PageDocument, FreeElement, MobileOverride } from "@/lib/pages/types";
+import type {
+  PageDocument,
+  FreeElement,
+  MobileOverride,
+  DesktopOverride,
+} from "@/lib/pages/types";
 import { getSourceSections, getSourceElements } from "@/lib/pages/types";
 import type { FrameViewportPreset } from "@/lib/editor/types";
 
@@ -62,6 +67,11 @@ function buildMobileCss(mobile: MobileOverride, elId: string, usePct: boolean, c
 
   if (!rules.length) return "";
   return `@media(max-width:767px){[data-el-id="${elId}"]{${rules.join(";")}}}\n`;
+}
+
+function buildDesktopCss(desktop: DesktopOverride, elId: string): string {
+  if (desktop.visible !== false) return "";
+  return `@media(min-width:768px){[data-el-id="${elId}"]{display:none!important}}\n`;
 }
 
 function renderElement(el: FreeElement, allElements?: FreeElement[]) {
@@ -242,6 +252,10 @@ export function PageRenderer({
       if (!el.mobile) continue;
       const usePct = !!(el.sectionId && el.xPct !== undefined);
       css += buildMobileCss(el.mobile, el.id, usePct, FRAME_W);
+    }
+    for (const el of elements) {
+      if (!el.desktop) continue;
+      css += buildDesktopCss(el.desktop, el.id);
     }
     return css;
   })();

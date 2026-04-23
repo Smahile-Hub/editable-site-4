@@ -63,6 +63,18 @@ export interface CanvasFrameProps {
   onSectionSelect: (sectionId: string | null) => void;
   onElementChange: (elementId: string, updates: Partial<FreeElement>) => void;
   onElementCreate: (element: FreeElement) => void;
+  onSectionChange?: (
+    sectionId: string,
+    updates: Record<string, unknown>,
+    options?: { skipHistory?: boolean },
+  ) => void;
+  selectedSectionSubTarget?: { kind: string; index?: number } | null;
+  onSectionSubTargetSelect?: (
+    sectionId: string,
+    target: { kind: string; index?: number } | null,
+  ) => void;
+  onSectionInteractionStart?: (sectionId: string) => void;
+  onSectionInteractionCommit?: (sectionId: string) => void;
   /** Called on pointer-down when a drag is about to begin — use to snapshot pre-drag state */
   onElementDragStart?: (elementId: string) => void;
   /** Called on pointer-up after dragging — use to commit to undo history */
@@ -249,13 +261,36 @@ function SectionWrapper({
   section,
   isSelected,
   viewport,
+  zoom,
+  activeTool,
   onClick,
+  onSelect,
+  onSectionChange,
+  selectedSectionSubTarget,
+  onSectionSubTargetSelect,
+  onSectionInteractionStart,
+  onSectionInteractionCommit,
   children,
 }: {
   section: PageSectionInstance;
   isSelected: boolean;
   viewport?: FrameViewportPreset;
+  zoom: number;
+  activeTool: EditorCanvasTool;
   onClick: (event: React.MouseEvent<HTMLDivElement>) => void;
+  onSelect: () => void;
+  onSectionChange?: (
+    sectionId: string,
+    updates: Record<string, unknown>,
+    options?: { skipHistory?: boolean },
+  ) => void;
+  selectedSectionSubTarget?: { kind: string; index?: number } | null;
+  onSectionSubTargetSelect?: (
+    sectionId: string,
+    target: { kind: string; index?: number } | null,
+  ) => void;
+  onSectionInteractionStart?: (sectionId: string) => void;
+  onSectionInteractionCommit?: (sectionId: string) => void;
   children?: React.ReactNode;
 }) {
   const definition = getSectionDefinition(section.type);
@@ -275,7 +310,25 @@ function SectionWrapper({
       data-section-type={section.type}
       onClick={onClick}
     >
-      {definition.render(props, { viewport })}
+      {definition.render(props, {
+        viewport,
+        editor: onSectionChange
+          ? {
+              enabled: true,
+              isSelectTool: activeTool === "select",
+              selected: isSelected,
+              zoom,
+              selectedSubTarget: selectedSectionSubTarget,
+              onSelect,
+              onSubTargetSelect: (target) =>
+                onSectionSubTargetSelect?.(section.id, target),
+              onPropsChange: (updates, options) =>
+                onSectionChange(section.id, updates, options),
+              onInteractionStart: () => onSectionInteractionStart?.(section.id),
+              onInteractionCommit: () => onSectionInteractionCommit?.(section.id),
+            }
+          : undefined,
+      })}
       {children}
     </div>
   );
@@ -294,6 +347,11 @@ export function CanvasFrame({
   onSectionSelect,
   onElementChange,
   onElementCreate,
+  onSectionChange,
+  selectedSectionSubTarget,
+  onSectionSubTargetSelect,
+  onSectionInteractionStart,
+  onSectionInteractionCommit,
   onElementDragStart,
   onElementDragCommit,
   onElementResizeStart,
@@ -532,8 +590,15 @@ export function CanvasFrame({
     const isEditing  = editingElementId   === el.id;
     const handleSize = Math.max(6, 9 / zoom);
 
-    // Mobile visibility dimming
+    // Match the real mobile runtime: elements hidden on mobile should not
+    // ghost behind the dropdown/menu in editor mobile preview.
     const mobileHidden = viewport === "mobile" && el.mobile?.visible === false;
+    const desktopHidden =
+      viewport !== "mobile" && el.desktop?.visible === false;
+
+    if (mobileHidden || desktopHidden) {
+      return null;
+    }
 
     const usePct  = !!(el.sectionId && el.xPct !== undefined);
     const leftVal = usePct ? `${(el.xPct! * 100).toFixed(3)}%` : el.x;
@@ -559,9 +624,7 @@ export function CanvasFrame({
                 : activeTool === "select" ? "move"
                 : "default",
           userSelect: "none",
-          // Dim elements hidden on mobile so user knows they exist but won't show
-          opacity: mobileHidden ? 0.28 : 1,
-          transition: "opacity 0.15s",
+          opacity: 1,
         }}
         onPointerDown={(e) => {
           if (isEditing) return;
@@ -633,28 +696,6 @@ export function CanvasFrame({
               transition: "opacity 0.1s",
             }}
           />
-        )}
-
-        {/* ── Mobile-hidden badge ── */}
-        {mobileHidden && (
-          <div
-            style={{
-              position: "absolute",
-              top: -18,
-              left: 0,
-              background: "#f59e0b",
-              color: "#fff",
-              fontSize: 9,
-              fontWeight: 700,
-              padding: "1px 5px",
-              borderRadius: 4,
-              pointerEvents: "none",
-              whiteSpace: "nowrap",
-              lineHeight: "14px",
-            }}
-          >
-            HIDDEN ON MOBILE
-          </div>
         )}
 
         {/* ── Resize handles ── */}
@@ -733,6 +774,8 @@ export function CanvasFrame({
           section={section}
           isSelected={selectedSectionId === section.id}
           viewport={viewport}
+          zoom={zoom}
+          activeTool={activeTool}
           onClick={(e) => {
             e.stopPropagation();
             if (drawToolActive) return;
@@ -741,6 +784,15 @@ export function CanvasFrame({
             onSectionSelect(section.id);
             onElementSelect(null);
           }}
+          onSelect={() => {
+            onSectionSelect(section.id);
+            onElementSelect(null);
+          }}
+          onSectionChange={onSectionChange}
+          selectedSectionSubTarget={selectedSectionSubTarget}
+          onSectionSubTargetSelect={onSectionSubTargetSelect}
+          onSectionInteractionStart={onSectionInteractionStart}
+          onSectionInteractionCommit={onSectionInteractionCommit}
         >
           {[...(sectionedElements.get(section.id) ?? [])]
             .sort((a, b) => a.zIndex - b.zIndex)

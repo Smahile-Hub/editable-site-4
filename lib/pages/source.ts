@@ -228,3 +228,111 @@ export function createNavbarSeedElements(
 
   return [logo, ...navLinks, cta];
 }
+
+export type NavbarMobileBarItemKind =
+  | "logo"
+  | "text"
+  | "button"
+  | "image"
+  | "shape";
+
+export function createNavbarMobileBarElement(
+  sectionId: string,
+  kind: NavbarMobileBarItemKind,
+  containerWidth: number,
+): FreeElement {
+  const mobileWidth = Math.max(320, containerWidth);
+
+  const shared = {
+    sectionId,
+    desktop: { visible: false },
+    mobile: { visible: true },
+  };
+
+  if (kind === "logo") {
+    const x = 20;
+    const y = 18;
+    const width = 132;
+    const height = 36;
+    return {
+      ...createTextElement(x, y, width, height),
+      ...shared,
+      name: "Mobile Logo",
+      content: "Brand",
+      fontSize: 22,
+      fontWeight: "semibold",
+      color: "#ffffff",
+      xPct: x / mobileWidth,
+      widthPct: width / mobileWidth,
+    };
+  }
+
+  if (kind === "text") {
+    const x = 20;
+    const y = 23;
+    const width = 110;
+    const height = 26;
+    return {
+      ...createTextElement(x, y, width, height),
+      ...shared,
+      name: "Mobile Text",
+      content: "Menu",
+      fontSize: 16,
+      fontWeight: "medium",
+      color: "#ffffff",
+      xPct: x / mobileWidth,
+      widthPct: width / mobileWidth,
+    };
+  }
+
+  if (kind === "button") {
+    const x = 140;
+    const y = 18;
+    const width = 96;
+    const height = 36;
+    return {
+      ...createButtonElement(x, y, width, height),
+      ...shared,
+      name: "Mobile Button",
+      label: "Action",
+      fill: "#2563eb",
+      textColor: "#ffffff",
+      borderRadius: 999,
+      fontSize: 13,
+      fontWeight: "semibold",
+      xPct: x / mobileWidth,
+      widthPct: width / mobileWidth,
+    };
+  }
+
+  if (kind === "image") {
+    const x = 20;
+    const y = 16;
+    const width = 40;
+    const height = 40;
+    return {
+      ...createImageElement(x, y, width, height),
+      ...shared,
+      name: "Mobile Image",
+      borderRadius: 999,
+      xPct: x / mobileWidth,
+      widthPct: width / mobileWidth,
+    };
+  }
+
+  const x = 20;
+  const y = 22;
+  const width = 84;
+  const height = 28;
+  return {
+    ...createRectangleElement(x, y, width, height),
+    ...shared,
+    name: "Mobile Shape",
+    fill: "rgba(255,255,255,0.16)",
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.18)",
+    xPct: x / mobileWidth,
+    widthPct: width / mobileWidth,
+  };
+}

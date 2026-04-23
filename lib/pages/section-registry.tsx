@@ -4,6 +4,8 @@ import type { FrameViewportPreset } from "@/lib/editor/types";
 import type { PageSectionInstance, SectionTypeId } from "./types";
 import { NavbarSection, NAVBAR_DEFAULTS } from "./navbar-section";
 import type { NavbarProps } from "./navbar-section";
+import { HeroSection, HERO_DEFAULTS } from "./hero-section";
+import type { HeroProps } from "./hero-section";
 
 type SectionPropsRecord = Record<string, unknown>;
 
@@ -34,6 +36,21 @@ export interface SectionInspectorField {
 
 export interface SectionRenderContext {
   viewport?: FrameViewportPreset;
+  editor?: {
+    enabled: boolean;
+    isSelectTool: boolean;
+    selected: boolean;
+    zoom: number;
+    selectedSubTarget?: { kind: string; index?: number } | null;
+    onSelect: () => void;
+    onSubTargetSelect: (target: { kind: string; index?: number } | null) => void;
+    onPropsChange: (
+      updates: Record<string, unknown>,
+      options?: { skipHistory?: boolean },
+    ) => void;
+    onInteractionStart: () => void;
+    onInteractionCommit: () => void;
+  };
 }
 
 export interface SectionDefinition<TProps extends SectionPropsRecord = SectionPropsRecord> {
@@ -45,19 +62,6 @@ export interface SectionDefinition<TProps extends SectionPropsRecord = SectionPr
   render: (props: TProps, context?: SectionRenderContext) => ReactNode;
   getLayerTitle: (props: TProps) => string;
 }
-
-type HeroProps = {
-  theme: "light" | "dark";
-  eyebrow: string;
-  heading: string;
-  body: string;
-  primaryLabel: string;
-  primaryHref: string;
-  secondaryLabel: string;
-  secondaryHref: string;
-  imageUrl: string;
-  imageAlt: string;
-};
 
 type LogoStripProps = {
   eyebrow: string;
@@ -129,20 +133,22 @@ const THEME_OPTIONS: SectionFieldOption[] = [
   { label: "Dark", value: "dark" },
 ];
 
-const HERO_DEFAULTS: HeroProps = {
-  theme: "light",
-  eyebrow: "Spatial site editor",
-  heading: "Lay out real pages on a calm, open canvas.",
-  body:
-    "Use responsive sections, live preview switching, and a clean component system to build pages visually without dropping into raw markup.",
-  primaryLabel: "Start a page",
-  primaryHref: "/start",
-  secondaryLabel: "View pricing",
-  secondaryHref: "/pricing",
-  imageUrl:
-    "https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=1400&q=80",
-  imageAlt: "Modern workspace with screens and warm lighting",
-};
+const YES_NO_OPTIONS: SectionFieldOption[] = [
+  { label: "Yes", value: "yes" },
+  { label: "No", value: "no" },
+];
+
+const ALIGN_OPTIONS: SectionFieldOption[] = [
+  { label: "Left", value: "left" },
+  { label: "Center", value: "center" },
+  { label: "Right", value: "right" },
+];
+
+const FLEX_JUSTIFY_OPTIONS: SectionFieldOption[] = [
+  { label: "Start", value: "start" },
+  { label: "Center", value: "center" },
+  { label: "End", value: "end" },
+];
 
 const LOGO_STRIP_DEFAULTS: LogoStripProps = {
   eyebrow: "Used by fast-moving teams",
@@ -229,15 +235,83 @@ const sectionDefinitions = {
       { key: "bgColor",       label: "Background",        type: "color"   },
       { key: "height",        label: "Height (px)",       type: "number", min: 40, max: 200 },
       { key: "paddingX",      label: "Side padding (px)", type: "number", min: 0,  max: 120 },
-      { key: "borderBottom",  label: "Bottom border",     type: "select", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }] },
+      { key: "borderBottom",  label: "Bottom border",     type: "select", options: YES_NO_OPTIONS },
       { key: "borderColor",   label: "Border color",      type: "color"   },
       { key: "sticky",        label: "Sticky on scroll",  type: "select", options: [{ label: "No", value: "no" }, { label: "Yes", value: "yes" }] },
       // ── Desktop layout note ──────────────────────────────────────
       { key: "_desktop",      label: "DESKTOP LAYOUT — place canvas elements above", type: "divider" },
       // ── Mobile hamburger ─────────────────────────────────────────
       { key: "_mobile",       label: "MOBILE HAMBURGER",  type: "divider" },
+      { key: "hamburgerAnchor", label: "Anchor",          type: "select", options: [
+        { label: "Right", value: "right" },
+        { label: "Left", value: "left" },
+      ] },
+      { key: "hamburgerOffsetX", label: "Offset X (px)",  type: "number", min: -120, max: 120 },
+      { key: "hamburgerOffsetY", label: "Offset Y (px)",  type: "number", min: -40, max: 80 },
+      { key: "hamburgerButtonSize", label: "Button size", type: "number", min: 24, max: 120 },
+      { key: "hamburgerButtonBg", label: "Button bg",     type: "color"   },
+      { key: "hamburgerOpenButtonBg", label: "Open button bg", type: "color" },
+      { key: "hamburgerButtonBorderColor", label: "Button border", type: "color" },
+      { key: "hamburgerOpenButtonBorderColor", label: "Open button border", type: "color" },
+      { key: "hamburgerButtonBorderWidth", label: "Border width", type: "number", min: 0, max: 12 },
+      { key: "hamburgerButtonRadius", label: "Button radius", type: "number", min: 0, max: 999 },
       { key: "mobileMenuBg",  label: "Dropdown bg",       type: "color"   },
+      { key: "hamburgerClosedIcon", label: "Closed icon", type: "select", options: [
+        { label: "Bars", value: "bars" },
+        { label: "Dots", value: "dots" },
+        { label: "Grid", value: "grid" },
+        { label: "Plus", value: "plus" },
+        { label: "Minus", value: "minus" },
+        { label: "X", value: "x" },
+      ] },
+      { key: "hamburgerOpenIcon", label: "Open icon", type: "select", options: [
+        { label: "X", value: "x" },
+        { label: "Minus", value: "minus" },
+        { label: "Plus", value: "plus" },
+        { label: "Bars", value: "bars" },
+        { label: "Dots", value: "dots" },
+        { label: "Grid", value: "grid" },
+      ] },
       { key: "hamburgerColor",label: "Hamburger color",   type: "color"   },
+      { key: "hamburgerOpenColor", label: "Open icon color", type: "color" },
+      { key: "hamburgerBarWidth", label: "Bar width",     type: "number", min: 8, max: 80 },
+      { key: "hamburgerBarHeight", label: "Bar height",   type: "number", min: 1, max: 12 },
+      { key: "hamburgerGap",  label: "Bar gap",           type: "number", min: 0, max: 24 },
+      { key: "hamburgerBorderRadius", label: "Bar radius", type: "number", min: 0, max: 999 },
+      { key: "_mobilebox",    label: "MOBILE DROPDOWN BOX", type: "divider" },
+      { key: "mobileMenuAnchor", label: "Menu anchor",    type: "select", options: [
+        { label: "Stretch", value: "stretch" },
+        { label: "Left", value: "left" },
+        { label: "Center", value: "center" },
+        { label: "Right", value: "right" },
+      ] },
+      { key: "mobileMenuWidth", label: "Menu width (px)", type: "number", min: 0, max: 480 },
+      { key: "mobileMenuOffsetX", label: "Offset X (px)", type: "number", min: -160, max: 160 },
+      { key: "mobileMenuOffsetY", label: "Offset Y (px)", type: "number", min: -40, max: 160 },
+      { key: "mobileMenuPaddingX", label: "Padding X",    type: "number", min: 0, max: 80 },
+      { key: "mobileMenuPaddingY", label: "Padding Y",    type: "number", min: 0, max: 80 },
+      { key: "mobileMenuGap", label: "Item gap",          type: "number", min: 0, max: 40 },
+      { key: "mobileMenuBorderColor", label: "Menu border", type: "color" },
+      { key: "mobileMenuBorderWidth", label: "Border width", type: "number", min: 0, max: 12 },
+      { key: "mobileMenuBorderRadius", label: "Menu radius", type: "number", min: 0, max: 999 },
+      { key: "_mobilecontent", label: "MOBILE DROPDOWN CONTENT", type: "divider" },
+      { key: "mobileMenuDirection", label: "Content order", type: "select", options: [
+        { label: "Normal", value: "column" },
+        { label: "Reverse", value: "column-reverse" },
+      ] },
+      { key: "mobileMenuTextAlign", label: "Text align", type: "select", options: ALIGN_OPTIONS },
+      { key: "mobileMenuLinkJustify", label: "Link align", type: "select", options: FLEX_JUSTIFY_OPTIONS },
+      { key: "mobileMenuTextColor", label: "Text color", type: "color" },
+      { key: "mobileMenuAnimation", label: "Open animation", type: "select", options: [
+        { label: "Slide", value: "slide" },
+        { label: "Fade", value: "fade" },
+        { label: "Scale", value: "scale" },
+        { label: "None", value: "none" },
+      ] },
+      { key: "mobileMenuLinkFontSize", label: "Font size", type: "number", min: 10, max: 32 },
+      { key: "mobileMenuLinkFontWeight", label: "Font weight", type: "select", options: WEIGHT_OPTIONS },
+      { key: "mobileMenuLinkPaddingY", label: "Link padding Y", type: "number", min: 0, max: 40 },
+      { key: "mobileMenuDivider", label: "Link dividers", type: "select", options: YES_NO_OPTIONS },
       // ── Mobile dropdown links ────────────────────────────────────
       { key: "_mlinks",       label: "MOBILE MENU LINKS", type: "divider" },
       { key: "linkOneLabel",  label: "Link 1 label",      type: "text"    },
@@ -252,9 +326,21 @@ const sectionDefinitions = {
       { key: "linkFiveHref",  label: "Link 5 href",       type: "url"     },
       { key: "linkSixLabel",  label: "Link 6 label",      type: "text"    },
       { key: "linkSixHref",   label: "Link 6 href",       type: "url"     },
+      { key: "linkSevenLabel",label: "Link 7 label",      type: "text"    },
+      { key: "linkSevenHref", label: "Link 7 href",       type: "url"     },
+      { key: "linkEightLabel",label: "Link 8 label",      type: "text"    },
+      { key: "linkEightHref", label: "Link 8 href",       type: "url"     },
+      { key: "linkNineLabel", label: "Link 9 label",      type: "text"    },
+      { key: "linkNineHref",  label: "Link 9 href",       type: "url"     },
+      { key: "linkTenLabel",  label: "Link 10 label",     type: "text"    },
+      { key: "linkTenHref",   label: "Link 10 href",      type: "url"     },
       // ── Mobile CTA ───────────────────────────────────────────────
       { key: "_mcta",         label: "MOBILE CTA",        type: "divider" },
-      { key: "ctaShow",       label: "Show CTA",          type: "select", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }] },
+      { key: "ctaShow",       label: "Show CTA",          type: "select", options: YES_NO_OPTIONS },
+      { key: "mobileMenuCtaPlacement", label: "CTA position", type: "select", options: [
+        { label: "Bottom", value: "bottom" },
+        { label: "Top", value: "top" },
+      ] },
       { key: "ctaLabel",      label: "Label",             type: "text"    },
       { key: "ctaHref",       label: "Href",              type: "url"     },
       { key: "ctaBg",         label: "Background",        type: "color"   },
@@ -266,7 +352,11 @@ const sectionDefinitions = {
       { key: "ctaFontWeight", label: "Font weight",       type: "select", options: WEIGHT_OPTIONS },
     ],
     render: (rawProps: NavbarProps, context?: SectionRenderContext) => (
-      <NavbarSection {...rawProps} viewport={context?.viewport} />
+      <NavbarSection
+        {...rawProps}
+        editor={context?.editor}
+        viewport={context?.viewport}
+      />
     ),
     getLayerTitle: () => "Navbar",
   } satisfies SectionDefinition<NavbarProps>,
@@ -276,96 +366,116 @@ const sectionDefinitions = {
     category: "Hero",
     defaultProps: HERO_DEFAULTS,
     inspectorFields: [
-      { key: "theme", label: "Theme", type: "select", options: THEME_OPTIONS },
-      { key: "eyebrow", label: "Eyebrow", type: "text" },
-      { key: "heading", label: "Heading", type: "textarea" },
-      { key: "body", label: "Body", type: "textarea" },
-      { key: "primaryLabel", label: "Primary Label", type: "text" },
-      { key: "primaryHref", label: "Primary Href", type: "url" },
-      { key: "secondaryLabel", label: "Secondary Label", type: "text" },
-      { key: "secondaryHref", label: "Secondary Href", type: "url" },
-      { key: "imageUrl", label: "Image Url", type: "url" },
-      { key: "imageAlt", label: "Image Alt", type: "text" },
+      // ── Background ──────────────────────────────────────────────────────
+      { key: "_bg",           label: "BACKGROUND",          type: "divider" },
+      { key: "bgType",        label: "Type",                type: "select", options: [
+        { label: "Solid",    value: "solid"    },
+        { label: "Gradient", value: "gradient" },
+      ] },
+      { key: "bgColor",       label: "Solid color",         type: "color"  },
+      { key: "bgGradient",    label: "Gradient CSS",        type: "text"   },
+      { key: "minHeight",     label: "Min height (px)",     type: "number", min: 0, max: 1200 },
+      { key: "paddingY",      label: "Padding Y (px)",      type: "number", min: 0, max: 240 },
+      { key: "paddingX",      label: "Padding X (px)",      type: "number", min: 0, max: 120 },
+      // ── Layout ──────────────────────────────────────────────────────────
+      { key: "_layout",       label: "LAYOUT",              type: "divider" },
+      { key: "layout",        label: "Layout",              type: "select", options: [
+        { label: "Split (text + image)", value: "split"     },
+        { label: "Centered",             value: "centered"  },
+        { label: "Left aligned",         value: "left"      },
+        { label: "Image top",            value: "image-top" },
+      ] },
+      { key: "textAlign",     label: "Text align",          type: "select", options: ALIGN_OPTIONS },
+      { key: "maxWidth",      label: "Max width (px)",      type: "number", min: 480, max: 1920 },
+      { key: "gap",           label: "Column gap (px)",     type: "number", min: 0, max: 160 },
+      // ── Eyebrow ─────────────────────────────────────────────────────────
+      { key: "_eyebrow",      label: "EYEBROW",             type: "divider" },
+      { key: "eyebrowShow",   label: "Show",                type: "select", options: YES_NO_OPTIONS },
+      { key: "eyebrow",       label: "Text",                type: "text"   },
+      { key: "eyebrowColor",  label: "Color",               type: "color"  },
+      { key: "eyebrowBg",     label: "Background",          type: "color"  },
+      { key: "eyebrowBorderColor",  label: "Border color",  type: "color"  },
+      { key: "eyebrowBorderWidth",  label: "Border width",  type: "number", min: 0, max: 8 },
+      { key: "eyebrowFontSize",     label: "Font size",     type: "number", min: 8, max: 20 },
+      { key: "eyebrowFontWeight",   label: "Font weight",   type: "select", options: WEIGHT_OPTIONS },
+      { key: "eyebrowBorderRadius", label: "Radius",        type: "number", min: 0, max: 999 },
+      { key: "eyebrowPaddingX",     label: "Padding X",     type: "number", min: 0, max: 40 },
+      { key: "eyebrowPaddingY",     label: "Padding Y",     type: "number", min: 0, max: 24 },
+      { key: "eyebrowLetterSpacing",label: "Letter spacing",type: "text"   },
+      // ── Heading ─────────────────────────────────────────────────────────
+      { key: "_heading",      label: "HEADING",             type: "divider" },
+      { key: "heading",       label: "Text",                type: "textarea" },
+      { key: "headingColor",  label: "Color",               type: "color"  },
+      { key: "headingFontSize",    label: "Font size (px)", type: "number", min: 16, max: 120 },
+      { key: "headingFontWeight",  label: "Font weight",   type: "select", options: WEIGHT_OPTIONS },
+      { key: "headingLineHeight",  label: "Line height",   type: "number", min: 0.8, max: 2.5, step: 0.05 },
+      { key: "headingLetterSpacing", label: "Letter spacing", type: "text" },
+      { key: "headingTag",    label: "HTML tag",            type: "select", options: [
+        { label: "H1", value: "h1" },
+        { label: "H2", value: "h2" },
+        { label: "H3", value: "h3" },
+      ] },
+      // ── Body ────────────────────────────────────────────────────────────
+      { key: "_body",         label: "BODY",                type: "divider" },
+      { key: "bodyShow",      label: "Show",                type: "select", options: YES_NO_OPTIONS },
+      { key: "body",          label: "Text",                type: "textarea" },
+      { key: "bodyColor",     label: "Color",               type: "color"  },
+      { key: "bodyFontSize",  label: "Font size (px)",      type: "number", min: 12, max: 32 },
+      { key: "bodyFontWeight",label: "Font weight",         type: "select", options: WEIGHT_OPTIONS },
+      { key: "bodyLineHeight",label: "Line height",         type: "number", min: 1, max: 2.5, step: 0.05 },
+      { key: "bodyMaxWidth",  label: "Max width (px)",      type: "number", min: 0, max: 960 },
+      // ── Primary CTA ─────────────────────────────────────────────────────
+      { key: "_primary",      label: "PRIMARY BUTTON",      type: "divider" },
+      { key: "primaryShow",   label: "Show",                type: "select", options: YES_NO_OPTIONS },
+      { key: "primaryLabel",  label: "Label",               type: "text"   },
+      { key: "primaryHref",   label: "Href",                type: "url"    },
+      { key: "primaryBg",     label: "Background",          type: "color"  },
+      { key: "primaryColor",  label: "Text color",          type: "color"  },
+      { key: "primaryBorderColor",  label: "Border color",  type: "color"  },
+      { key: "primaryBorderWidth",  label: "Border width",  type: "number", min: 0, max: 8 },
+      { key: "primaryBorderRadius", label: "Radius",        type: "number", min: 0, max: 999 },
+      { key: "primaryPaddingX",     label: "Padding X",     type: "number", min: 0, max: 80 },
+      { key: "primaryPaddingY",     label: "Padding Y",     type: "number", min: 0, max: 40 },
+      { key: "primaryFontSize",     label: "Font size",     type: "number", min: 10, max: 28 },
+      { key: "primaryFontWeight",   label: "Font weight",   type: "select", options: WEIGHT_OPTIONS },
+      // ── Secondary CTA ───────────────────────────────────────────────────
+      { key: "_secondary",    label: "SECONDARY BUTTON",    type: "divider" },
+      { key: "secondaryShow",   label: "Show",              type: "select", options: YES_NO_OPTIONS },
+      { key: "secondaryLabel",  label: "Label",             type: "text"   },
+      { key: "secondaryHref",   label: "Href",              type: "url"    },
+      { key: "secondaryBg",     label: "Background",        type: "color"  },
+      { key: "secondaryColor",  label: "Text color",        type: "color"  },
+      { key: "secondaryBorderColor",  label: "Border color",type: "color"  },
+      { key: "secondaryBorderWidth",  label: "Border width",type: "number", min: 0, max: 8 },
+      { key: "secondaryBorderRadius", label: "Radius",      type: "number", min: 0, max: 999 },
+      { key: "secondaryPaddingX",     label: "Padding X",   type: "number", min: 0, max: 80 },
+      { key: "secondaryPaddingY",     label: "Padding Y",   type: "number", min: 0, max: 40 },
+      { key: "secondaryFontSize",     label: "Font size",   type: "number", min: 10, max: 28 },
+      { key: "secondaryFontWeight",   label: "Font weight", type: "select", options: WEIGHT_OPTIONS },
+      // ── Image ───────────────────────────────────────────────────────────
+      { key: "_image",        label: "IMAGE",               type: "divider" },
+      { key: "imageShow",     label: "Show",                type: "select", options: YES_NO_OPTIONS },
+      { key: "imageUrl",      label: "URL",                 type: "url"    },
+      { key: "imageAlt",      label: "Alt text",            type: "text"   },
+      { key: "imageHeight",   label: "Height (px)",         type: "number", min: 80, max: 900 },
+      { key: "imageBorderRadius", label: "Radius",          type: "number", min: 0, max: 60 },
+      { key: "imageShadow",   label: "Shadow CSS",          type: "text"   },
+      { key: "imageObjectFit",label: "Object fit",          type: "select", options: [
+        { label: "Cover",   value: "cover"   },
+        { label: "Contain", value: "contain" },
+      ] },
     ],
-    render: (rawProps: HeroProps) => {
-      const props = mergeSectionProps(HERO_DEFAULTS, rawProps);
-      const dark = props.theme === "dark";
-
-      return (
-        <section
-          className={cx(
-            "relative overflow-hidden",
-            dark
-              ? "bg-[radial-gradient(circle_at_top_left,rgba(96,165,250,0.25),transparent_28%),linear-gradient(135deg,#020617,#111827_45%,#1d4ed8)] text-white"
-              : "bg-[radial-gradient(circle_at_top_left,rgba(245,158,11,0.18),transparent_28%),linear-gradient(135deg,#fff7ed,#ffffff_45%,#eff6ff)] text-slate-950",
-          )}
-        >
-          <div className="mx-auto grid w-full max-w-6xl gap-10 px-6 py-16 md:grid-cols-[1.15fr_0.85fr] md:items-center md:py-24">
-            <div>
-              <div
-                className={cx(
-                  "inline-flex items-center rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em]",
-                  dark
-                    ? "bg-white/10 text-slate-100"
-                    : "bg-amber-500/12 text-amber-700",
-                )}
-              >
-                {renderString(props.eyebrow, HERO_DEFAULTS.eyebrow)}
-              </div>
-              <h1 className="mt-6 max-w-[12ch] text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl">
-                {renderString(props.heading, HERO_DEFAULTS.heading)}
-              </h1>
-              <p
-                className={cx(
-                  "mt-5 max-w-2xl text-base leading-8 md:text-lg",
-                  dark ? "text-slate-300" : "text-slate-600",
-                )}
-              >
-                {renderString(props.body, HERO_DEFAULTS.body)}
-              </p>
-              <div className="mt-8 flex flex-wrap gap-3">
-                <a
-                  className={cx(
-                    "inline-flex items-center justify-center rounded-full px-5 py-3 text-sm font-semibold transition",
-                    dark
-                      ? "bg-white text-slate-950 hover:bg-slate-100"
-                      : "bg-slate-950 text-white hover:bg-slate-800",
-                  )}
-                  href={renderLink(props.primaryHref)}
-                >
-                  {renderString(props.primaryLabel, HERO_DEFAULTS.primaryLabel)}
-                </a>
-                <a
-                  className={cx(
-                    "inline-flex items-center justify-center rounded-full border px-5 py-3 text-sm font-semibold transition",
-                    dark
-                      ? "border-white/15 text-white hover:bg-white/6"
-                      : "border-slate-300 text-slate-900 hover:bg-white/60",
-                  )}
-                  href={renderLink(props.secondaryHref)}
-                >
-                  {renderString(
-                    props.secondaryLabel,
-                    HERO_DEFAULTS.secondaryLabel,
-                  )}
-                </a>
-              </div>
-            </div>
-
-            <div className="relative">
-              <div className="absolute inset-0 rounded-[28px] bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.28),transparent_45%)] blur-2xl" />
-              <img
-                alt={renderString(props.imageAlt, HERO_DEFAULTS.imageAlt)}
-                className="relative block h-[360px] w-full rounded-[28px] object-cover shadow-[0_35px_90px_rgba(15,23,42,0.25)] md:h-[460px]"
-                src={renderString(props.imageUrl, HERO_DEFAULTS.imageUrl)}
-              />
-            </div>
-          </div>
-        </section>
-      );
-    },
+    render: (rawProps: HeroProps, context?: SectionRenderContext) => (
+      <HeroSection
+        {...rawProps}
+        editor={context?.editor}
+        viewport={context?.viewport}
+      />
+    ),
     getLayerTitle: (rawProps: HeroProps) =>
-      renderString(rawProps.heading, HERO_DEFAULTS.heading),
+      (typeof rawProps.heading === "string" && rawProps.heading.trim())
+        ? rawProps.heading
+        : HERO_DEFAULTS.heading,
   } satisfies SectionDefinition<HeroProps>,
   logoStrip: {
     id: "logoStrip",

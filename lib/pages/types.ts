@@ -41,6 +41,10 @@ export interface MobileOverride {
   visible?: boolean;
 }
 
+export interface DesktopOverride {
+  visible?: boolean;
+}
+
 export interface FreeElementBase {
   id: string;
   type: FreeElementType;
@@ -70,6 +74,7 @@ export interface FreeElementBase {
    * x/y/width/height override the element's position on mobile.
    */
   mobile?: MobileOverride;
+  desktop?: DesktopOverride;
 }
 
 export interface RectangleElement extends FreeElementBase {

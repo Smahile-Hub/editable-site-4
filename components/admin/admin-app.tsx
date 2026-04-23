@@ -40,16 +40,19 @@ import type {
 } from "@/lib/pages/types";
 import { toV3Source } from "@/lib/pages/types";
 import {
+  createNavbarMobileBarElement,
   createNavbarSeedElements,
   createSectionInstance,
   createTextElement,
 } from "@/lib/pages/source";
+import type { NavbarMobileBarItemKind } from "@/lib/pages/source";
 import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-registry";
 import type { SectionTypeId } from "@/lib/pages/types";
 import { CanvasFrame } from "@/components/admin/canvas-frame";
 import { InspectorFields } from "@/components/admin/inspector-fields";
 import { SectionLibraryDialog } from "@/components/admin/section-library-dialog";
 import { NavbarSection } from "@/lib/pages/navbar-section";
+import { HeroSection } from "@/lib/pages/hero-section";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -60,6 +63,7 @@ type AdminAppProps = {
 
 type Notice = { kind: "error" | "success"; message: string } | null;
 type ViewportSize = { width: number; height: number };
+type SectionSubTarget = { kind: string; index?: number } | null;
 
 type InteractionState =
   | null
@@ -126,7 +130,18 @@ const NAVBAR_LINK_SLOTS = [
   { labelKey: "linkFourLabel", hrefKey: "linkFourHref" },
   { labelKey: "linkFiveLabel", hrefKey: "linkFiveHref" },
   { labelKey: "linkSixLabel", hrefKey: "linkSixHref" },
+  { labelKey: "linkSevenLabel", hrefKey: "linkSevenHref" },
+  { labelKey: "linkEightLabel", hrefKey: "linkEightHref" },
+  { labelKey: "linkNineLabel", hrefKey: "linkNineHref" },
+  { labelKey: "linkTenLabel", hrefKey: "linkTenHref" },
 ] as const;
+
+const WEIGHT_OPTIONS = [
+  { label: "Normal", value: "normal" },
+  { label: "Medium", value: "medium" },
+  { label: "Semibold", value: "semibold" },
+  { label: "Bold", value: "bold" },
+];
 
 function createNavbarDesktopLink(
   sectionId: string,
@@ -555,6 +570,17 @@ function ElementInspector({
               change({ mobile: { ...element.mobile, visible: v !== "hidden" } })
             }
           />
+          <SelectRow
+            label="On desktop"
+            value={element.desktop?.visible === false ? "hidden" : "visible"}
+            options={[
+              { label: "Visible", value: "visible" },
+              { label: "Hidden", value: "hidden" },
+            ]}
+            onChange={(v) =>
+              change({ desktop: { ...element.desktop, visible: v !== "hidden" } })
+            }
+          />
         </div>
       </div>
 
@@ -744,18 +770,25 @@ function SectionInspector({
   section,
   allSections,
   currentElements,
+  selectedSubTarget,
   onSectionChange,
   onSectionDelete,
   onSectionMove,
   onAddNavbarLink,
+  onAddNavbarMobileItem,
 }: {
   section: PageSectionInstance;
   allSections: PageSectionInstance[];
   currentElements: FreeElement[];
+  selectedSubTarget: SectionSubTarget;
   onSectionChange: (id: string, props: Record<string, unknown>) => void;
   onSectionDelete: (id: string) => void;
   onSectionMove: (id: string, dir: "up" | "down") => void;
   onAddNavbarLink: (sectionId: string) => void;
+  onAddNavbarMobileItem: (
+    sectionId: string,
+    kind: NavbarMobileBarItemKind,
+  ) => void;
 }) {
   const definition = getSectionDefinition(section.type);
   const props = mergeSectionProps(definition.defaultProps, section.props);
@@ -763,10 +796,267 @@ function SectionInspector({
   const navbarDesktopLinks = currentElements.filter(
     (el) => el.sectionId === section.id && el.type === "text" && el.name !== "Logo",
   ).length;
+  const navbarMobileBarItems = currentElements.filter(
+    (el) => el.sectionId === section.id && el.desktop?.visible === false,
+  ).length;
   const filledMobileSlots = NAVBAR_LINK_SLOTS.filter(({ labelKey }) => {
     const value = props[labelKey];
     return typeof value === "string" && value.trim().length > 0;
   }).length;
+  const selectedLinkSlot =
+    selectedSubTarget?.kind === "link" && selectedSubTarget.index !== undefined
+      ? NAVBAR_LINK_SLOTS[selectedSubTarget.index] ?? null
+      : null;
+  const navbarTargetFields =
+    section.type === "navbar" && selectedSubTarget
+        ? selectedSubTarget.kind === "hamburger"
+        ? [
+            { key: "hamburgerClosedIcon", label: "Closed icon", type: "select" as const, options: [
+              { label: "Bars", value: "bars" },
+              { label: "Dots", value: "dots" },
+              { label: "Grid", value: "grid" },
+              { label: "Plus", value: "plus" },
+              { label: "Minus", value: "minus" },
+              { label: "X", value: "x" },
+            ] },
+            { key: "hamburgerOpenIcon", label: "Open icon", type: "select" as const, options: [
+              { label: "X", value: "x" },
+              { label: "Minus", value: "minus" },
+              { label: "Plus", value: "plus" },
+              { label: "Bars", value: "bars" },
+              { label: "Dots", value: "dots" },
+              { label: "Grid", value: "grid" },
+            ] },
+            { key: "hamburgerColor", label: "Closed icon", type: "color" as const },
+            { key: "hamburgerOpenColor", label: "Open icon", type: "color" as const },
+            { key: "hamburgerButtonBg", label: "Closed bg", type: "color" as const },
+            { key: "hamburgerOpenButtonBg", label: "Open bg", type: "color" as const },
+            { key: "hamburgerButtonBorderColor", label: "Closed border", type: "color" as const },
+            { key: "hamburgerOpenButtonBorderColor", label: "Open border", type: "color" as const },
+            { key: "hamburgerButtonSize", label: "Button size", type: "number" as const, min: 24, max: 120 },
+            { key: "hamburgerButtonRadius", label: "Button radius", type: "number" as const, min: 0, max: 999 },
+            { key: "hamburgerBarWidth", label: "Bar width", type: "number" as const, min: 8, max: 80 },
+            { key: "hamburgerBarHeight", label: "Bar height", type: "number" as const, min: 1, max: 12 },
+            { key: "hamburgerGap", label: "Bar gap", type: "number" as const, min: 0, max: 24 },
+            { key: "hamburgerBorderRadius", label: "Bar radius", type: "number" as const, min: 0, max: 999 },
+            { key: "hamburgerX", label: "X", type: "number" as const, min: 0, max: 500 },
+            { key: "hamburgerY", label: "Y", type: "number" as const, min: 0, max: 200 },
+          ]
+        : selectedSubTarget.kind === "menu"
+        ? [
+            { key: "mobileMenuAnchor", label: "Anchor", type: "select" as const, options: [
+              { label: "Stretch", value: "stretch" },
+              { label: "Left", value: "left" },
+              { label: "Center", value: "center" },
+              { label: "Right", value: "right" },
+            ] },
+            { key: "mobileMenuBg", label: "Background", type: "color" as const },
+            { key: "mobileMenuBorderColor", label: "Border color", type: "color" as const },
+            { key: "mobileMenuBorderWidth", label: "Border width", type: "number" as const, min: 0, max: 12 },
+            { key: "mobileMenuBorderRadius", label: "Radius", type: "number" as const, min: 0, max: 999 },
+            { key: "mobileMenuWidth", label: "Width", type: "number" as const, min: 160, max: 480 },
+            { key: "mobileMenuX", label: "X", type: "number" as const, min: 0, max: 500 },
+            { key: "mobileMenuY", label: "Y", type: "number" as const, min: 0, max: 800 },
+            { key: "mobileMenuPaddingX", label: "Padding X", type: "number" as const, min: 0, max: 80 },
+            { key: "mobileMenuPaddingY", label: "Padding Y", type: "number" as const, min: 0, max: 80 },
+            { key: "mobileMenuGap", label: "Item gap", type: "number" as const, min: 0, max: 40 },
+            { key: "mobileMenuDirection", label: "Content order", type: "select" as const, options: [
+              { label: "Normal", value: "column" },
+              { label: "Reverse", value: "column-reverse" },
+            ] },
+            { key: "mobileMenuLinkJustify", label: "Link align", type: "select" as const, options: [
+              { label: "Start", value: "start" },
+              { label: "Center", value: "center" },
+              { label: "End", value: "end" },
+            ] },
+            { key: "mobileMenuCtaPlacement", label: "CTA position", type: "select" as const, options: [
+              { label: "Bottom", value: "bottom" },
+              { label: "Top", value: "top" },
+            ] },
+            { key: "mobileMenuAnimation", label: "Animation", type: "select" as const, options: [
+              { label: "Slide", value: "slide" },
+              { label: "Fade", value: "fade" },
+              { label: "Scale", value: "scale" },
+              { label: "None", value: "none" },
+            ] },
+            { key: "mobileMenuTextAlign", label: "Text align", type: "select" as const, options: [
+              { label: "Left", value: "left" },
+              { label: "Center", value: "center" },
+              { label: "Right", value: "right" },
+            ] },
+          ]
+        : selectedSubTarget.kind === "cta"
+        ? [
+            { key: "ctaLabel", label: "Label", type: "text" as const },
+            { key: "ctaHref", label: "Href", type: "url" as const },
+            { key: "ctaBg", label: "Background", type: "color" as const },
+            { key: "ctaColor", label: "Text color", type: "color" as const },
+            { key: "ctaFontSize", label: "Font size", type: "number" as const, min: 10, max: 28 },
+            { key: "ctaFontWeight", label: "Font weight", type: "select" as const, options: WEIGHT_OPTIONS },
+            { key: "ctaBorderRadius", label: "Radius", type: "number" as const, min: 0, max: 999 },
+            { key: "ctaPaddingX", label: "Padding X", type: "number" as const, min: 0, max: 60 },
+            { key: "ctaPaddingY", label: "Padding Y", type: "number" as const, min: 0, max: 40 },
+          ]
+        : selectedLinkSlot
+        ? [
+            { key: selectedLinkSlot.labelKey, label: "Label", type: "text" as const },
+            { key: selectedLinkSlot.hrefKey, label: "Href", type: "url" as const },
+            { key: "mobileMenuTextColor", label: "Text color", type: "color" as const },
+            { key: "mobileMenuLinkFontSize", label: "Font size", type: "number" as const, min: 10, max: 32 },
+            { key: "mobileMenuLinkFontWeight", label: "Font weight", type: "select" as const, options: WEIGHT_OPTIONS },
+            { key: "mobileMenuLinkPaddingY", label: "Padding Y", type: "number" as const, min: 0, max: 40 },
+            { key: "mobileMenuTextAlign", label: "Text align", type: "select" as const, options: [
+              { label: "Left", value: "left" },
+              { label: "Center", value: "center" },
+              { label: "Right", value: "right" },
+            ] },
+            { key: "mobileMenuLinkJustify", label: "Row align", type: "select" as const, options: [
+              { label: "Start", value: "start" },
+              { label: "Center", value: "center" },
+              { label: "End", value: "end" },
+            ] },
+            { key: "mobileMenuDivider", label: "Divider", type: "select" as const, options: [
+              { label: "Yes", value: "yes" },
+              { label: "No", value: "no" },
+            ] },
+          ]
+        : []
+      : [];
+  const navbarTargetTitle =
+    selectedSubTarget?.kind === "hamburger"
+      ? "Mobile hamburger"
+      : selectedSubTarget?.kind === "menu"
+      ? "Mobile dropdown"
+      : selectedSubTarget?.kind === "cta"
+      ? "Mobile CTA"
+      : selectedSubTarget?.kind === "link" && selectedSubTarget.index !== undefined
+      ? `Mobile link ${selectedSubTarget.index + 1}`
+      : null;
+
+  const heroWeightOptions = WEIGHT_OPTIONS;
+  const heroAlignOptions = [
+    { label: "Left", value: "left" },
+    { label: "Center", value: "center" },
+    { label: "Right", value: "right" },
+  ] as const;
+  const heroYesNo = [
+    { label: "Yes", value: "yes" },
+    { label: "No",  value: "no"  },
+  ] as const;
+
+  const heroTargetFields =
+    section.type === "hero" && selectedSubTarget
+      ? selectedSubTarget.kind === "background"
+      ? [
+          { key: "bgType",     label: "Type",            type: "select" as const, options: [
+            { label: "Solid", value: "solid" }, { label: "Gradient", value: "gradient" },
+          ] },
+          { key: "bgColor",    label: "Solid color",     type: "color"  as const },
+          { key: "bgGradient", label: "Gradient CSS",    type: "text"   as const },
+          { key: "minHeight",  label: "Min height (px)", type: "number" as const, min: 0, max: 1200 },
+          { key: "paddingY",   label: "Padding Y (px)",  type: "number" as const, min: 0, max: 240 },
+          { key: "paddingX",   label: "Padding X (px)",  type: "number" as const, min: 0, max: 120 },
+          { key: "layout",     label: "Layout",          type: "select" as const, options: [
+            { label: "Split (text + image)", value: "split"     },
+            { label: "Centered",             value: "centered"  },
+            { label: "Left aligned",         value: "left"      },
+            { label: "Image top",            value: "image-top" },
+          ] },
+          { key: "textAlign",  label: "Text align",      type: "select" as const, options: [...heroAlignOptions] },
+          { key: "maxWidth",   label: "Max width (px)",  type: "number" as const, min: 480, max: 1920 },
+          { key: "gap",        label: "Column gap (px)", type: "number" as const, min: 0, max: 160 },
+        ]
+      : selectedSubTarget.kind === "eyebrow"
+      ? [
+          { key: "eyebrowShow",         label: "Show",           type: "select" as const, options: [...heroYesNo] },
+          { key: "eyebrow",             label: "Text",           type: "text"   as const },
+          { key: "eyebrowColor",        label: "Color",          type: "color"  as const },
+          { key: "eyebrowBg",           label: "Background",     type: "color"  as const },
+          { key: "eyebrowBorderColor",  label: "Border color",   type: "color"  as const },
+          { key: "eyebrowBorderWidth",  label: "Border width",   type: "number" as const, min: 0, max: 8 },
+          { key: "eyebrowFontSize",     label: "Font size",      type: "number" as const, min: 8, max: 20 },
+          { key: "eyebrowFontWeight",   label: "Font weight",    type: "select" as const, options: [...heroWeightOptions] },
+          { key: "eyebrowBorderRadius", label: "Radius",         type: "number" as const, min: 0, max: 999 },
+          { key: "eyebrowPaddingX",     label: "Padding X",      type: "number" as const, min: 0, max: 40 },
+          { key: "eyebrowPaddingY",     label: "Padding Y",      type: "number" as const, min: 0, max: 24 },
+          { key: "eyebrowLetterSpacing",label: "Letter spacing", type: "text"   as const },
+        ]
+      : selectedSubTarget.kind === "heading"
+      ? [
+          { key: "heading",             label: "Text",           type: "textarea" as const },
+          { key: "headingColor",        label: "Color",          type: "color"    as const },
+          { key: "headingFontSize",     label: "Font size (px)", type: "number"   as const, min: 16, max: 120 },
+          { key: "headingFontWeight",   label: "Font weight",    type: "select"   as const, options: [...heroWeightOptions] },
+          { key: "headingLineHeight",   label: "Line height",    type: "number"   as const, min: 0.8, max: 2.5, step: 0.05 },
+          { key: "headingLetterSpacing",label: "Letter spacing", type: "text"     as const },
+          { key: "headingTag",          label: "HTML tag",       type: "select"   as const, options: [
+            { label: "H1", value: "h1" }, { label: "H2", value: "h2" }, { label: "H3", value: "h3" },
+          ] },
+        ]
+      : selectedSubTarget.kind === "body"
+      ? [
+          { key: "bodyShow",       label: "Show",           type: "select"   as const, options: [...heroYesNo] },
+          { key: "body",           label: "Text",           type: "textarea" as const },
+          { key: "bodyColor",      label: "Color",          type: "color"    as const },
+          { key: "bodyFontSize",   label: "Font size (px)", type: "number"   as const, min: 12, max: 32 },
+          { key: "bodyFontWeight", label: "Font weight",    type: "select"   as const, options: [...heroWeightOptions] },
+          { key: "bodyLineHeight", label: "Line height",    type: "number"   as const, min: 1, max: 2.5, step: 0.05 },
+          { key: "bodyMaxWidth",   label: "Max width (px)", type: "number"   as const, min: 0, max: 960 },
+        ]
+      : selectedSubTarget.kind === "primary"
+      ? [
+          { key: "primaryShow",         label: "Show",           type: "select" as const, options: [...heroYesNo] },
+          { key: "primaryLabel",        label: "Label",          type: "text"   as const },
+          { key: "primaryHref",         label: "Href",           type: "url"    as const },
+          { key: "primaryBg",           label: "Background",     type: "color"  as const },
+          { key: "primaryColor",        label: "Text color",     type: "color"  as const },
+          { key: "primaryBorderColor",  label: "Border color",   type: "color"  as const },
+          { key: "primaryBorderWidth",  label: "Border width",   type: "number" as const, min: 0, max: 8 },
+          { key: "primaryBorderRadius", label: "Radius",         type: "number" as const, min: 0, max: 999 },
+          { key: "primaryPaddingX",     label: "Padding X",      type: "number" as const, min: 0, max: 80 },
+          { key: "primaryPaddingY",     label: "Padding Y",      type: "number" as const, min: 0, max: 40 },
+          { key: "primaryFontSize",     label: "Font size",      type: "number" as const, min: 10, max: 28 },
+          { key: "primaryFontWeight",   label: "Font weight",    type: "select" as const, options: [...heroWeightOptions] },
+        ]
+      : selectedSubTarget.kind === "secondary"
+      ? [
+          { key: "secondaryShow",         label: "Show",         type: "select" as const, options: [...heroYesNo] },
+          { key: "secondaryLabel",        label: "Label",        type: "text"   as const },
+          { key: "secondaryHref",         label: "Href",         type: "url"    as const },
+          { key: "secondaryBg",           label: "Background",   type: "color"  as const },
+          { key: "secondaryColor",        label: "Text color",   type: "color"  as const },
+          { key: "secondaryBorderColor",  label: "Border color", type: "color"  as const },
+          { key: "secondaryBorderWidth",  label: "Border width", type: "number" as const, min: 0, max: 8 },
+          { key: "secondaryBorderRadius", label: "Radius",       type: "number" as const, min: 0, max: 999 },
+          { key: "secondaryPaddingX",     label: "Padding X",    type: "number" as const, min: 0, max: 80 },
+          { key: "secondaryPaddingY",     label: "Padding Y",    type: "number" as const, min: 0, max: 40 },
+          { key: "secondaryFontSize",     label: "Font size",    type: "number" as const, min: 10, max: 28 },
+          { key: "secondaryFontWeight",   label: "Font weight",  type: "select" as const, options: [...heroWeightOptions] },
+        ]
+      : selectedSubTarget.kind === "image"
+      ? [
+          { key: "imageShow",       label: "Show",         type: "select" as const, options: [...heroYesNo] },
+          { key: "imageUrl",        label: "URL",          type: "url"    as const },
+          { key: "imageAlt",        label: "Alt text",     type: "text"   as const },
+          { key: "imageHeight",     label: "Height (px)",  type: "number" as const, min: 80, max: 900 },
+          { key: "imageBorderRadius",label: "Radius",      type: "number" as const, min: 0, max: 60 },
+          { key: "imageShadow",     label: "Shadow CSS",   type: "text"   as const },
+          { key: "imageObjectFit",  label: "Object fit",   type: "select" as const, options: [
+            { label: "Cover", value: "cover" }, { label: "Contain", value: "contain" },
+          ] },
+        ]
+      : []
+    : [];
+
+  const heroTargetTitle =
+    selectedSubTarget?.kind === "background" ? "Background & layout"
+    : selectedSubTarget?.kind === "eyebrow"  ? "Eyebrow"
+    : selectedSubTarget?.kind === "heading"  ? "Heading"
+    : selectedSubTarget?.kind === "body"     ? "Body text"
+    : selectedSubTarget?.kind === "primary"  ? "Primary button"
+    : selectedSubTarget?.kind === "secondary"? "Secondary button"
+    : selectedSubTarget?.kind === "image"    ? "Image"
+    : null;
 
   return (
     <div className="space-y-4">
@@ -804,7 +1094,7 @@ function SectionInspector({
                 Add a new canvas link, then drag, duplicate, style, or connect it like any other element.
               </p>
               <p className="mt-2 text-[11px] text-slate-400">
-                Desktop links: {navbarDesktopLinks} • Mobile menu slots filled: {filledMobileSlots}/6
+                Desktop links: {navbarDesktopLinks} • Mobile menu slots filled: {filledMobileSlots}/{NAVBAR_LINK_SLOTS.length}
               </p>
             </div>
             <button
@@ -814,6 +1104,38 @@ function SectionInspector({
             >
               Add nav link
             </button>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#0b1220] p-3">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500">
+                Mobile top bar items
+              </p>
+              <p className="mt-1 text-xs leading-5 text-slate-400">
+                Add real mobile-only elements to the navbar bar itself, then drag and style them like anything else on the canvas.
+              </p>
+              <p className="mt-2 text-[11px] text-slate-500">
+                Current mobile-only bar items: {navbarMobileBarItems}
+              </p>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {([
+                { kind: "logo", label: "Add logo" },
+                { kind: "text", label: "Add text" },
+                { kind: "button", label: "Add button" },
+                { kind: "image", label: "Add image" },
+                { kind: "shape", label: "Add shape" },
+              ] as const).map((item) => (
+                <button
+                  key={item.kind}
+                  className="rounded-xl border border-[#4d8dff]/35 bg-[#4d8dff]/12 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#4d8dff]/22"
+                  onClick={() => onAddNavbarMobileItem(section.id, item.kind)}
+                  type="button"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="rounded-2xl border border-white/10 bg-[#0b1220] p-3">
@@ -836,6 +1158,69 @@ function SectionInspector({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {section.type === "navbar" && selectedSubTarget && navbarTargetFields.length > 0 && (
+        <div className="space-y-3 rounded-2xl border border-[#4d8dff]/28 bg-[#4d8dff]/8 p-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8db6ff]">
+              {navbarTargetTitle}
+            </p>
+            <p className="mt-1 text-xs text-slate-300">
+              Inspector controls for the currently selected mobile navbar part.
+            </p>
+          </div>
+          <InspectorFields
+            fields={navbarTargetFields}
+            values={props}
+            onChange={(key, value) =>
+              onSectionChange(section.id, { ...section.props, [key]: value })
+            }
+          />
+        </div>
+      )}
+
+      {section.type === "hero" && (
+        <div className="space-y-3 rounded-2xl border border-[#4d8dff]/20 bg-[#4d8dff]/7 p-3">
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8db6ff]">
+                Mobile preview
+              </p>
+              <p className="mt-1 text-xs leading-5 text-slate-300">
+                Click any part of the hero — eyebrow, heading, body, buttons, or image — to reveal its controls in the inspector.
+              </p>
+            </div>
+            <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-300">
+              390px
+            </span>
+          </div>
+          <div className="overflow-hidden rounded-[22px] border border-white/10 shadow-[0_20px_60px_rgba(15,23,42,0.35)]">
+            <div className="mx-auto w-[390px] max-w-full">
+              <HeroSection {...props} viewport="mobile" />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {section.type === "hero" && selectedSubTarget && heroTargetFields.length > 0 && (
+        <div className="space-y-3 rounded-2xl border border-[#4d8dff]/28 bg-[#4d8dff]/8 p-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8db6ff]">
+              {heroTargetTitle}
+            </p>
+            <p className="mt-1 text-xs text-slate-300">
+              Controls for the selected hero part. Click a different part in the canvas to switch focus.
+            </p>
+          </div>
+          <InspectorFields
+            fields={heroTargetFields}
+            values={props}
+            onChange={(key, value) =>
+              onSectionChange(section.id, { ...section.props, [key]: value })
+            }
+          />
         </div>
       )}
 
@@ -893,6 +1278,8 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   const [pageSources, setPageSources] = useState<Record<string, CanvasPageSource>>({});
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
+  const [selectedSectionSubTarget, setSelectedSectionSubTarget] =
+    useState<SectionSubTarget>(null);
 
   // Section library
   const [sectionLibraryOpen, setSectionLibraryOpen] = useState(false);
@@ -1172,12 +1559,28 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   // ─── Element operations ──────────────────────────────────────────────────────
   function handleElementSelect(elementId: string | null) {
     setSelectedElementId(elementId);
-    if (elementId) setSelectedSectionId(null);
+    if (elementId) {
+      setSelectedSectionId(null);
+      setSelectedSectionSubTarget(null);
+    }
   }
 
   function handleSectionSelect(sectionId: string | null) {
     setSelectedSectionId(sectionId);
-    if (sectionId) setSelectedElementId(null);
+    if (sectionId) {
+      setSelectedElementId(null);
+    } else {
+      setSelectedSectionSubTarget(null);
+    }
+  }
+
+  function handleSectionSubTargetSelect(
+    sectionId: string,
+    target: SectionSubTarget,
+  ) {
+    setSelectedSectionId(sectionId);
+    setSelectedElementId(null);
+    setSelectedSectionSubTarget(target);
   }
 
   const handleElementChange = useCallback((
@@ -1204,6 +1607,22 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     }));
     // Switch back to select after drawing
     setActiveTool("select");
+  }, [updatePageSource]);
+
+  const handleSectionPropsPatch = useCallback((
+    pageId: string,
+    sectionId: string,
+    updates: Record<string, unknown>,
+    opts: { skipHistory?: boolean } = {},
+  ) => {
+    updatePageSource(pageId, (s) => ({
+      ...s,
+      sections: s.sections.map((sec) =>
+        sec.id === sectionId
+          ? { ...sec, props: { ...sec.props, ...updates } }
+          : sec,
+      ),
+    }), opts);
   }, [updatePageSource]);
 
   function deleteSelectedElement() {
@@ -1300,6 +1719,36 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     if (createdLinkId) {
       setSelectedElementId(createdLinkId);
       setSelectedSectionId(null);
+    }
+  }
+
+  function handleAddNavbarMobileItem(
+    sectionId: string,
+    kind: NavbarMobileBarItemKind,
+  ) {
+    if (!selectedPageId) return;
+    let createdElementId: string | null = null;
+
+    updatePageSource(selectedPageId, (s) => {
+      const newElement = createNavbarMobileBarElement(sectionId, kind, 390);
+      createdElementId = newElement.id;
+
+      return {
+        ...s,
+        elements: [
+          ...s.elements,
+          {
+            ...newElement,
+            zIndex: Math.max(0, ...s.elements.map((el) => el.zIndex)) + 1,
+          },
+        ],
+      };
+    });
+
+    if (createdElementId) {
+      setSelectedElementId(createdElementId);
+      setSelectedSectionId(null);
+      setSelectedSectionSubTarget(null);
     }
   }
 
@@ -1994,6 +2443,18 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                                 selectFrame(pageId);
                                 handleSectionSelect(id);
                               }}
+                              onSectionChange={(sectionId, updates, options) =>
+                                handleSectionPropsPatch(pageId, sectionId, updates, options)
+                              }
+                              selectedSectionSubTarget={
+                                selectedPageId === pageId ? selectedSectionSubTarget : null
+                              }
+                              onSectionSubTargetSelect={(sectionId, target) => {
+                                selectFrame(pageId);
+                                handleSectionSubTargetSelect(sectionId, target);
+                              }}
+                              onSectionInteractionStart={() => handleElementDragStart(pageId)}
+                              onSectionInteractionCommit={() => handleElementDragCommit(pageId)}
                               onElementDragStart={() => handleElementDragStart(pageId)}
                               onElementDragCommit={() => handleElementDragCommit(pageId)}
                               onElementResizeStart={() => handleElementDragStart(pageId)}
@@ -2125,6 +2586,8 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                 <p className="mt-1 text-sm text-slate-400">
                   {selectedElement
                     ? `${elementTypeLabel(selectedElement.type)} properties`
+                    : selectedSection && selectedSectionSubTarget
+                    ? `Navbar ${selectedSectionSubTarget.kind} properties`
                     : selectedSection
                     ? "Section properties"
                     : selectedPage
@@ -2166,10 +2629,12 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                 section={selectedSection}
                 allSections={currentSource.sections}
                 currentElements={currentSource.elements}
+                selectedSubTarget={selectedSectionSubTarget}
                 onSectionChange={handleSectionChange}
                 onSectionDelete={handleSectionDelete}
                 onSectionMove={handleSectionMove}
                 onAddNavbarLink={handleAddNavbarLink}
+                onAddNavbarMobileItem={handleAddNavbarMobileItem}
               />
             )}
 
