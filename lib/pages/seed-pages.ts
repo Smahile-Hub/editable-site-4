@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 
-import { createEmptyPageSource, createSectionInstance } from "./source";
+import {
+  createEmptyPageSource,
+  createHeroSeedElements,
+  createNavbarSeedElements,
+  createSectionInstance,
+} from "./source";
 import type { CanvasPageSource, PageDocument, StructuredPageSource } from "./types";
 
 function createPageDocument(input: {
@@ -23,31 +28,49 @@ function createPageDocument(input: {
 
 export function createSeedPages(): PageDocument[] {
   const timestamp = new Date().toISOString();
+  const desktopWidth = 1440;
+  const homeNavbar = createSectionInstance("navbar", {
+    brand: "Northstar",
+    linkOneLabel: "Editor",
+    linkOneHref: "/about",
+    linkTwoLabel: "Features",
+    linkTwoHref: "/about",
+    linkThreeLabel: "Studio",
+    linkThreeHref: "/studio",
+    ctaLabel: "Create page",
+    ctaHref: "/studio",
+  });
+  const aboutNavbar = createSectionInstance("navbar", {
+    brand: "Northstar",
+    theme: "light",
+  });
+  const homeHero = createSectionInstance("hero", {
+    eyebrow: "Component-driven editing",
+    heading: "Build real pages with calm structure and live preview switching.",
+    body:
+      "Step two moves the editor from markup stacks into reusable React sections, with desktop, tablet, and mobile preview ready on every selected page.",
+    primaryLabel: "View about page",
+    primaryHref: "/about",
+    secondaryLabel: "Open studio",
+    secondaryHref: "/studio",
+  });
+  const aboutHero = createSectionInstance("hero", {
+    theme: "dark",
+    eyebrow: "About this foundation",
+    heading: "The canvas now leads, and the runtime stays real.",
+    body:
+      "Pages are made of actual React-backed sections, not a loose export blob. That gives the editor a better long-term spine for components, responsive behavior, and plugins.",
+    primaryLabel: "Back home",
+    primaryHref: "/",
+    secondaryLabel: "Open studio",
+    secondaryHref: "/studio",
+  });
 
-  const homeSource: StructuredPageSource = {
-    version: 2,
+  const homeSource: CanvasPageSource = {
+    version: 3,
     sections: [
-      createSectionInstance("navbar", {
-        brand: "Northstar",
-        linkOneLabel: "Editor",
-        linkOneHref: "/about",
-        linkTwoLabel: "Features",
-        linkTwoHref: "/about",
-        linkThreeLabel: "Studio",
-        linkThreeHref: "/studio",
-        ctaLabel: "Create page",
-        ctaHref: "/studio",
-      }),
-      createSectionInstance("hero", {
-        eyebrow: "Component-driven editing",
-        heading: "Build real pages with calm structure and live preview switching.",
-        body:
-          "Step two moves the editor from markup stacks into reusable React sections, with desktop, tablet, and mobile preview ready on every selected page.",
-        primaryLabel: "View about page",
-        primaryHref: "/about",
-        secondaryLabel: "Open studio",
-        secondaryHref: "/studio",
-      }),
+      homeNavbar,
+      homeHero,
       createSectionInstance("logoStrip", {
         heading: "Designed for sites that need structure without losing velocity.",
       }),
@@ -80,26 +103,36 @@ export function createSeedPages(): PageDocument[] {
         brand: "Northstar",
       }),
     ],
-  };
-
-  const aboutSource: StructuredPageSource = {
-    version: 2,
-    sections: [
-      createSectionInstance("navbar", {
-        brand: "Northstar",
-        theme: "light",
+    elements: [
+      ...createNavbarSeedElements(homeNavbar.id, desktopWidth, {
+        brandHref: "/",
+        brandLabel: "Northstar",
+        ctaHref: "/studio",
+        ctaLabel: "Create page",
+        links: [
+          { label: "Editor", href: "/about" },
+          { label: "Features", href: "/about" },
+          { label: "Studio", href: "/studio" },
+        ],
       }),
-      createSectionInstance("hero", {
-        theme: "dark",
-        eyebrow: "About this foundation",
-        heading: "The canvas now leads, and the runtime stays real.",
+      ...createHeroSeedElements(homeHero.id, desktopWidth, {
+        eyebrow: "Component-driven editing",
+        heading: "Build real pages with calm structure and live preview switching.",
         body:
-          "Pages are made of actual React-backed sections, not a loose export blob. That gives the editor a better long-term spine for components, responsive behavior, and plugins.",
-        primaryLabel: "Back home",
-        primaryHref: "/",
+          "Step two moves the editor from markup stacks into reusable React sections, with desktop, tablet, and mobile preview ready on every selected page.",
+        primaryLabel: "View about page",
+        primaryHref: "/about",
         secondaryLabel: "Open studio",
         secondaryHref: "/studio",
       }),
+    ],
+  };
+
+  const aboutSource: CanvasPageSource = {
+    version: 3,
+    sections: [
+      aboutNavbar,
+      aboutHero,
       createSectionInstance("featureGrid", {
         theme: "light",
         eyebrow: "What changed",
@@ -119,6 +152,22 @@ export function createSeedPages(): PageDocument[] {
       createSectionInstance("footer", {
         theme: "light",
         brand: "Northstar",
+      }),
+    ],
+    elements: [
+      ...createNavbarSeedElements(aboutNavbar.id, desktopWidth, {
+        brandHref: "/",
+        brandLabel: "Northstar",
+      }),
+      ...createHeroSeedElements(aboutHero.id, desktopWidth, {
+        eyebrow: "About this foundation",
+        heading: "The canvas now leads, and the runtime stays real.",
+        body:
+          "Pages are made of actual React-backed sections, not a loose export blob. That gives the editor a better long-term spine for components, responsive behavior, and plugins.",
+        primaryLabel: "Back home",
+        primaryHref: "/",
+        secondaryLabel: "Open studio",
+        secondaryHref: "/studio",
       }),
     ],
   };

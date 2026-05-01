@@ -1,6 +1,7 @@
 "use client";
 
 import type { SectionInspectorField } from "@/lib/pages/section-registry";
+import { ImageUploadField } from "./image-upload-field";
 
 type InspectorFieldsProps = {
   disabled?: boolean;
@@ -44,6 +45,22 @@ export function InspectorFields({
                 {field.label}
               </p>
               <div className="mt-1.5 border-t border-white/8" />
+            </div>
+          );
+        }
+
+        // ── Image upload ───────────────────────────────────────────────────
+        if (field.type === "imageUpload") {
+          return (
+            <div key={field.key} className="block">
+              <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">
+                {field.label}
+              </span>
+              <ImageUploadField
+                value={asString(values[field.key])}
+                disabled={disabled}
+                onChange={(url) => onChange(field.key, url)}
+              />
             </div>
           );
         }

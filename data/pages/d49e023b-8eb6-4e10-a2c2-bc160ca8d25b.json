@@ -4,7 +4,7 @@
   "slug": "about",
   "status": "published",
   "source": {
-    "version": 2,
+    "version": 3,
     "sections": [
       {
         "id": "a788d30d-8967-4c57-a3d3-3761034dea00",
@@ -69,8 +69,384 @@
           "linkThreeHref": "/contact"
         }
       }
+    ],
+    "elements": [
+      {
+        "id": "f80b1b9d-086a-4fdd-91c6-30455525b26c",
+        "type": "text",
+        "name": "Logo",
+        "x": 24,
+        "y": 18,
+        "width": 110,
+        "height": 36,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [
+          {
+            "trigger": "click",
+            "action": "navigate",
+            "targetPageId": "",
+            "targetSlug": "home",
+            "transition": "none"
+          }
+        ],
+        "content": "Northstar",
+        "href": "/",
+        "fontSize": 20,
+        "fontWeight": "semibold",
+        "color": "#ffffff",
+        "textAlign": "left",
+        "lineHeight": 1.5,
+        "sectionId": "a788d30d-8967-4c57-a3d3-3761034dea00",
+        "xPct": 0.016666666666666666,
+        "widthPct": 0.0763888888888889,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "0e78d425-1f20-4bbf-ac35-85848a9eeb8d",
+        "type": "text",
+        "name": "Work",
+        "x": 580,
+        "y": 20,
+        "width": 80,
+        "height": 32,
+        "zIndex": 2,
+        "opacity": 1,
+        "interactions": [
+          {
+            "trigger": "click",
+            "action": "navigate",
+            "targetPageId": "",
+            "targetSlug": "work",
+            "transition": "none"
+          }
+        ],
+        "content": "Work",
+        "href": "/work",
+        "fontSize": 14,
+        "fontWeight": "medium",
+        "color": "#94a3b8",
+        "textAlign": "center",
+        "lineHeight": 1.5,
+        "sectionId": "a788d30d-8967-4c57-a3d3-3761034dea00",
+        "xPct": 0.4027777777777778,
+        "widthPct": 0.05555555555555555,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "d454cc25-026a-420b-a241-be63e4685298",
+        "type": "text",
+        "name": "Services",
+        "x": 680,
+        "y": 20,
+        "width": 80,
+        "height": 32,
+        "zIndex": 3,
+        "opacity": 1,
+        "interactions": [
+          {
+            "trigger": "click",
+            "action": "navigate",
+            "targetPageId": "",
+            "targetSlug": "services",
+            "transition": "none"
+          }
+        ],
+        "content": "Services",
+        "href": "/services",
+        "fontSize": 14,
+        "fontWeight": "medium",
+        "color": "#94a3b8",
+        "textAlign": "center",
+        "lineHeight": 1.5,
+        "sectionId": "a788d30d-8967-4c57-a3d3-3761034dea00",
+        "xPct": 0.4722222222222222,
+        "widthPct": 0.05555555555555555,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "f508425c-fcb3-4e82-a0d2-e459005c999d",
+        "type": "text",
+        "name": "About",
+        "x": 780,
+        "y": 20,
+        "width": 80,
+        "height": 32,
+        "zIndex": 4,
+        "opacity": 1,
+        "interactions": [
+          {
+            "trigger": "click",
+            "action": "navigate",
+            "targetPageId": "",
+            "targetSlug": "about",
+            "transition": "none"
+          }
+        ],
+        "content": "About",
+        "href": "/about",
+        "fontSize": 14,
+        "fontWeight": "medium",
+        "color": "#94a3b8",
+        "textAlign": "center",
+        "lineHeight": 1.5,
+        "sectionId": "a788d30d-8967-4c57-a3d3-3761034dea00",
+        "xPct": 0.5416666666666666,
+        "widthPct": 0.05555555555555555,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "389b4ffc-60d7-4e81-95e7-a11b39384596",
+        "type": "button",
+        "name": "CTA Button",
+        "x": 1278,
+        "y": 16,
+        "width": 138,
+        "height": 40,
+        "zIndex": 5,
+        "opacity": 1,
+        "interactions": [],
+        "label": "Book a call",
+        "fill": "#3b82f6",
+        "textColor": "#ffffff",
+        "borderRadius": 99,
+        "fontSize": 14,
+        "fontWeight": "semibold",
+        "href": "/contact",
+        "borderColor": "transparent",
+        "borderWidth": 0,
+        "sectionId": "a788d30d-8967-4c57-a3d3-3761034dea00",
+        "xPct": 0.8875,
+        "widthPct": 0.09583333333333334,
+        "mobile": {
+          "visible": false
+        }
+      },
+      {
+        "id": "dbfb1290-7a37-4cbb-ad26-30d8dc2fec7d",
+        "type": "text",
+        "name": "Eyebrow",
+        "x": 96,
+        "y": 92,
+        "width": 160,
+        "height": 28,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [],
+        "content": "About this foundation",
+        "fontSize": 14,
+        "fontWeight": "semibold",
+        "color": "#93c5fd",
+        "textAlign": "left",
+        "lineHeight": 1.25,
+        "sectionId": "67200634-3c91-4f3b-8de3-11dc7eab1956",
+        "xPct": 0.06666666666666667,
+        "widthPct": 0.1111111111111111,
+        "responsive": {
+          "tablet": {
+            "xPct": 0.07,
+            "y": 72,
+            "widthPct": 0.42,
+            "fontSize": 13
+          },
+          "mobile": {
+            "xPct": 0.06,
+            "y": 52,
+            "widthPct": 0.54,
+            "fontSize": 12
+          }
+        }
+      },
+      {
+        "id": "a765bb3d-3473-432f-a182-c80935e72482",
+        "type": "text",
+        "name": "Heading",
+        "x": 96,
+        "y": 138,
+        "width": 560,
+        "height": 168,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [],
+        "content": "The canvas now leads, and the runtime stays real.",
+        "fontSize": 64,
+        "fontWeight": "bold",
+        "color": "#ffffff",
+        "textAlign": "left",
+        "lineHeight": 1.02,
+        "sectionId": "67200634-3c91-4f3b-8de3-11dc7eab1956",
+        "xPct": 0.06666666666666667,
+        "widthPct": 0.3888888888888889,
+        "responsive": {
+          "tablet": {
+            "xPct": 0.07,
+            "y": 110,
+            "widthPct": 0.58,
+            "height": 150,
+            "fontSize": 48
+          },
+          "mobile": {
+            "xPct": 0.06,
+            "y": 88,
+            "widthPct": 0.88,
+            "height": 132,
+            "fontSize": 34,
+            "lineHeight": 1.06
+          }
+        }
+      },
+      {
+        "id": "cd2b0e34-a208-4479-98f3-0e2dbb438dc7",
+        "type": "text",
+        "name": "Body",
+        "x": 96,
+        "y": 330,
+        "width": 500,
+        "height": 96,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [],
+        "content": "Pages are made of actual React-backed sections, not a loose export blob. That gives the editor a better long-term spine for components, responsive behavior, and plugins.",
+        "fontSize": 18,
+        "fontWeight": "normal",
+        "color": "#cbd5e1",
+        "textAlign": "left",
+        "lineHeight": 1.6,
+        "sectionId": "67200634-3c91-4f3b-8de3-11dc7eab1956",
+        "xPct": 0.06666666666666667,
+        "widthPct": 0.3472222222222222,
+        "responsive": {
+          "tablet": {
+            "xPct": 0.07,
+            "y": 278,
+            "widthPct": 0.62,
+            "fontSize": 17
+          },
+          "mobile": {
+            "xPct": 0.06,
+            "y": 236,
+            "widthPct": 0.88,
+            "height": 110,
+            "fontSize": 16,
+            "lineHeight": 1.5
+          }
+        }
+      },
+      {
+        "id": "c059b5f3-c581-4350-8652-68773a15b1bf",
+        "type": "button",
+        "name": "Primary CTA",
+        "x": 96,
+        "y": 458,
+        "width": 144,
+        "height": 46,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [],
+        "label": "Back home",
+        "fill": "#3b82f6",
+        "textColor": "#ffffff",
+        "borderRadius": 999,
+        "fontSize": 15,
+        "fontWeight": "semibold",
+        "href": "/",
+        "borderColor": "transparent",
+        "borderWidth": 0,
+        "sectionId": "67200634-3c91-4f3b-8de3-11dc7eab1956",
+        "xPct": 0.06666666666666667,
+        "widthPct": 0.1,
+        "responsive": {
+          "tablet": {
+            "xPct": 0.07,
+            "y": 404
+          },
+          "mobile": {
+            "xPct": 0.06,
+            "y": 372,
+            "widthPct": 0.42
+          }
+        }
+      },
+      {
+        "id": "37cbb0d6-5457-4daf-bebe-2445f0a4807c",
+        "type": "button",
+        "name": "Secondary CTA",
+        "x": 258,
+        "y": 458,
+        "width": 164,
+        "height": 46,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [],
+        "label": "Open studio",
+        "fill": "transparent",
+        "textColor": "#e2e8f0",
+        "borderRadius": 999,
+        "fontSize": 15,
+        "fontWeight": "semibold",
+        "href": "/studio",
+        "borderColor": "#475569",
+        "borderWidth": 1,
+        "sectionId": "67200634-3c91-4f3b-8de3-11dc7eab1956",
+        "xPct": 0.17916666666666667,
+        "widthPct": 0.11388888888888889,
+        "responsive": {
+          "tablet": {
+            "xPct": 0.28,
+            "y": 404
+          },
+          "mobile": {
+            "xPct": 0.52,
+            "y": 372,
+            "widthPct": 0.42
+          }
+        }
+      },
+      {
+        "id": "85acfc3f-f1bb-4a05-a7c4-091e6e3bfcf5",
+        "type": "image",
+        "name": "Hero Image",
+        "x": 820,
+        "y": 110,
+        "width": 524,
+        "height": 380,
+        "zIndex": 1,
+        "opacity": 1,
+        "interactions": [],
+        "src": "https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=1400&q=80",
+        "alt": "Modern workspace with screens and warm lighting",
+        "objectFit": "cover",
+        "borderRadius": 28,
+        "sectionId": "67200634-3c91-4f3b-8de3-11dc7eab1956",
+        "xPct": 0.5694444444444444,
+        "widthPct": 0.3638888888888889,
+        "responsive": {
+          "tablet": {
+            "xPct": 0.64,
+            "y": 136,
+            "widthPct": 0.29,
+            "height": 250,
+            "borderRadius": 24
+          },
+          "mobile": {
+            "xPct": 0.06,
+            "y": 448,
+            "widthPct": 0.88,
+            "height": 210,
+            "borderRadius": 22
+          }
+        }
+      }
     ]
   },
   "createdAt": "2026-04-10T14:05:47.462Z",
-  "updatedAt": "2026-04-10T14:05:47.462Z"
+  "updatedAt": "2026-04-24T16:31:53.617Z"
 }

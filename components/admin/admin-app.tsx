@@ -28,10 +28,16 @@ import type {
 import { isDrawTool } from "@/lib/editor/types";
 import { slugToPath } from "@/lib/pages/slug";
 import type {
+  AnimationEffect,
   ButtonElement,
   CanvasPageSource,
+  ElementBlendMode,
+  ElementClipShape,
+  ElementInteraction,
   FreeElement,
   ImageElement,
+  InteractionEasing,
+  InteractionTrigger,
   PageDocument,
   PageSectionInstance,
   PageSummary,
@@ -40,19 +46,28 @@ import type {
 } from "@/lib/pages/types";
 import { toV3Source } from "@/lib/pages/types";
 import {
+  createElement,
+  createHeroSeedElements,
   createNavbarMobileBarElement,
   createNavbarSeedElements,
   createSectionInstance,
   createTextElement,
 } from "@/lib/pages/source";
-import type { NavbarMobileBarItemKind } from "@/lib/pages/source";
+import type {
+  HeroSeedConfig,
+  HeroSeedPreset,
+  NavbarMobileBarItemKind,
+  NavbarSeedConfig,
+} from "@/lib/pages/source";
 import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-registry";
 import type { SectionTypeId } from "@/lib/pages/types";
 import { CanvasFrame } from "@/components/admin/canvas-frame";
 import { InspectorFields } from "@/components/admin/inspector-fields";
+import { ImageUploadField } from "@/components/admin/image-upload-field";
 import { SectionLibraryDialog } from "@/components/admin/section-library-dialog";
 import { NavbarSection } from "@/lib/pages/navbar-section";
-import { HeroSection } from "@/lib/pages/hero-section";
+import { patchViewportOverride, resolveElementFrame } from "@/lib/pages/element-responsive";
+import { BLEND_MODE_OPTIONS, CLIP_SHAPE_OPTIONS } from "@/lib/pages/element-visual";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -62,8 +77,19 @@ type AdminAppProps = {
 };
 
 type Notice = { kind: "error" | "success"; message: string } | null;
+type ClipboardPayload =
+  | { kind: "element"; element: FreeElement }
+  | { kind: "section"; section: PageSectionInstance; elements: FreeElement[] };
+type PageContentSyncState = "saved" | "saving" | "error";
 type ViewportSize = { width: number; height: number };
 type SectionSubTarget = { kind: string; index?: number } | null;
+type LayerDropPlacement = "above" | "below";
+type LayerDragState = { elementId: string } | null;
+type LayerDropTarget =
+  | { kind: "element"; elementId: string; placement: LayerDropPlacement }
+  | { kind: "section"; sectionId: string }
+  | { kind: "page" }
+  | null;
 
 type InteractionState =
   | null
@@ -143,11 +169,181 @@ const WEIGHT_OPTIONS = [
   { label: "Bold", value: "bold" },
 ];
 
+const HERO_PRESETS: Array<{ id: HeroSeedPreset; label: string }> = [
+  { id: "split", label: "Split" },
+  { id: "centered", label: "Centered" },
+  { id: "background", label: "Photo" },
+  { id: "product", label: "Product" },
+  { id: "editorial", label: "Editorial" },
+];
+
+function readStringProp(props: Record<string, unknown>, key: string) {
+  const value = props[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function buildNavbarSeedConfig(props: Record<string, unknown>): NavbarSeedConfig {
+  const links = NAVBAR_LINK_SLOTS.map(({ labelKey, hrefKey }) => {
+    const label = readStringProp(props, labelKey);
+    if (!label) return null;
+    return {
+      label,
+      href: readStringProp(props, hrefKey) || "#",
+    };
+  }).filter((link): link is NonNullable<typeof link> => link !== null);
+
+  return {
+    brandHref: "/",
+    brandLabel: readStringProp(props, "brand") || "Brand",
+    ctaHref: readStringProp(props, "ctaHref") || "#",
+    ctaLabel: readStringProp(props, "ctaLabel") || "Get started",
+    links,
+  };
+}
+
+function buildHeroSeedConfig(props: Record<string, unknown>): HeroSeedConfig {
+  return {
+    eyebrow: readStringProp(props, "eyebrow") || "New release",
+    heading:
+      readStringProp(props, "heading") ||
+      "Build a hero section that feels composed, not boxed in.",
+    body:
+      readStringProp(props, "body") ||
+      "Use real editable layers for text, actions, images, and shapes, then refine each viewport intentionally.",
+    primaryLabel: readStringProp(props, "primaryLabel") || "Get started",
+    primaryHref: readStringProp(props, "primaryHref") || "#",
+    secondaryLabel: readStringProp(props, "secondaryLabel") || "See examples",
+    secondaryHref: readStringProp(props, "secondaryHref") || "#",
+    imageUrl: readStringProp(props, "imageUrl"),
+    imageAlt: readStringProp(props, "imageAlt") || "Hero image",
+  };
+}
+
+function buildHeroPresetShellProps(
+  preset: HeroSeedPreset,
+  props: Record<string, unknown>,
+): Record<string, unknown> {
+  const existingImage = readStringProp(props, "bgImageUrl") || readStringProp(props, "imageUrl");
+
+  if (preset === "background") {
+    return {
+      bgType: "image",
+      bgColor: "#020617",
+      bgImageUrl:
+        existingImage ||
+        "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&fit=crop&w=1800&q=80",
+      bgImageFit: "cover",
+      bgImagePosition: "center",
+      overlayColor: "#020617",
+      overlayOpacity: 0.34,
+      minHeight: 640,
+      tabletMinHeight: 560,
+      mobileMinHeight: 560,
+    };
+  }
+
+  if (preset === "centered") {
+    return {
+      bgType: "gradient",
+      bgGradient: "linear-gradient(135deg,#111827 0%,#172554 48%,#064e3b 100%)",
+      overlayOpacity: 0,
+      minHeight: 620,
+      tabletMinHeight: 560,
+      mobileMinHeight: 620,
+    };
+  }
+
+  if (preset === "product") {
+    return {
+      bgType: "gradient",
+      bgGradient: "linear-gradient(135deg,#020617 0%,#111827 46%,#1e3a8a 100%)",
+      overlayOpacity: 0,
+      minHeight: 650,
+      tabletMinHeight: 560,
+      mobileMinHeight: 740,
+    };
+  }
+
+  if (preset === "editorial") {
+    return {
+      bgType: "solid",
+      bgColor: "#111827",
+      overlayOpacity: 0,
+      minHeight: 660,
+      tabletMinHeight: 560,
+      mobileMinHeight: 700,
+    };
+  }
+
+  return {
+    bgType: "gradient",
+    bgGradient: "linear-gradient(135deg,#020617 0%,#0f172a 50%,#1e3a5f 100%)",
+    overlayOpacity: 0,
+    minHeight: 600,
+    tabletMinHeight: 560,
+    mobileMinHeight: 720,
+  };
+}
+
+function hasSectionScopedElements(sectionId: string, elements: FreeElement[]) {
+  return elements.some((el) => el.sectionId === sectionId);
+}
+
+function hasDesktopScopedElements(sectionId: string, elements: FreeElement[]) {
+  return elements.some(
+    (el) => el.sectionId === sectionId && el.desktop?.visible !== false,
+  );
+}
+
+function ensureSectionSeedElements(
+  source: CanvasPageSource,
+  frameWidth: number,
+): { changed: boolean; source: CanvasPageSource } {
+  let changed = false;
+  let maxZIndex = source.elements.reduce((max, el) => Math.max(max, el.zIndex), 0);
+  let nextElements = source.elements;
+
+  for (const section of source.sections) {
+    if (section.type === "navbar" && !hasDesktopScopedElements(section.id, nextElements)) {
+      const seeds = createNavbarSeedElements(
+        section.id,
+        frameWidth,
+        buildNavbarSeedConfig(section.props),
+      ).map((element, index) => ({
+        ...element,
+        zIndex: maxZIndex + index + 1,
+      }));
+
+      maxZIndex += seeds.length;
+      nextElements = [...nextElements, ...seeds];
+      changed = true;
+    }
+
+    if (section.type === "hero" && !hasSectionScopedElements(section.id, nextElements)) {
+      const seeds = createHeroSeedElements(
+        section.id,
+        frameWidth,
+        buildHeroSeedConfig(section.props),
+      ).map((element, index) => ({
+        ...element,
+        zIndex: maxZIndex + index + 1,
+      }));
+
+      maxZIndex += seeds.length;
+      nextElements = [...nextElements, ...seeds];
+      changed = true;
+    }
+  }
+
+  return changed ? { changed, source: { ...source, elements: nextElements } } : { changed, source };
+}
+
 function createNavbarDesktopLink(
   sectionId: string,
   frameWidth: number,
   elements: FreeElement[],
   label: string,
+  href = "#",
 ): TextElement {
   const linkWidth = 96;
   const linkHeight = 32;
@@ -174,6 +370,7 @@ function createNavbarDesktopLink(
     ...createTextElement(linkX, linkY, linkWidth, linkHeight),
     name: label,
     content: label,
+    href,
     fontSize: 14,
     fontWeight: "medium",
     color: "#94a3b8",
@@ -183,6 +380,107 @@ function createNavbarDesktopLink(
     widthPct: linkWidth / frameWidth,
     mobile: { visible: false },
   };
+}
+
+function createHeroQuickAddElement(
+  sectionId: string,
+  frameWidth: number,
+  kind: "text" | "button" | "image" | "shape",
+  count: number,
+): FreeElement {
+  const offset = count * 18;
+
+  if (kind === "text") {
+    const x = 96;
+    const y = 120 + offset;
+    const width = 420;
+    const height = 56;
+    return {
+      ...createTextElement(x, y, width, height),
+      name: `Hero text ${count + 1}`,
+      content: "Edit this text",
+      fontSize: 32,
+      fontWeight: "semibold",
+      color: "#ffffff",
+      sectionId,
+      xPct: x / frameWidth,
+      widthPct: width / frameWidth,
+      responsive: {
+        tablet: { xPct: 0.07, widthPct: 0.7, y: 96 + offset, fontSize: 28 },
+        mobile: { xPct: 0.06, widthPct: 0.88, y: 84 + offset, fontSize: 24 },
+      },
+    };
+  }
+
+  if (kind === "button") {
+    const x = 96;
+    const y = 420 + offset;
+    const width = 152;
+    const height = 46;
+    return {
+      ...createElement("button", x, y, width, height),
+      name: `Hero button ${count + 1}`,
+      label: "Call to action",
+      fill: "#3b82f6",
+      textColor: "#ffffff",
+      borderRadius: 999,
+      fontSize: 15,
+      fontWeight: "semibold",
+      href: "#",
+      borderColor: "transparent",
+      borderWidth: 0,
+      sectionId,
+      xPct: x / frameWidth,
+      widthPct: width / frameWidth,
+      responsive: {
+        tablet: { xPct: 0.07, y: 360 + offset },
+        mobile: { xPct: 0.06, y: 332 + offset, widthPct: 0.52 },
+      },
+    } as ButtonElement;
+  }
+
+  if (kind === "image") {
+    const x = frameWidth - 560;
+    const y = 110 + offset;
+    const width = 460;
+    const height = 320;
+    return {
+      ...createElement("image", x, y, width, height),
+      name: `Hero image ${count + 1}`,
+      src: "",
+      alt: "",
+      objectFit: "cover",
+      borderRadius: 24,
+      sectionId,
+      xPct: x / frameWidth,
+      widthPct: width / frameWidth,
+      responsive: {
+        tablet: { xPct: 0.58, y: 132 + offset, widthPct: 0.35, height: 230 },
+        mobile: { xPct: 0.06, y: 430 + offset, widthPct: 0.88, height: 220 },
+      },
+    } as ImageElement;
+  }
+
+  const x = frameWidth - 640;
+  const y = 72 + offset;
+  const width = 220;
+  const height = 220;
+  return {
+    ...createElement("rectangle", x, y, width, height),
+    name: `Hero shape ${count + 1}`,
+    fill: "#1d4ed8",
+    borderRadius: 36,
+    borderWidth: 0,
+    borderColor: "transparent",
+    opacity: 0.16,
+    sectionId,
+    xPct: x / frameWidth,
+    widthPct: width / frameWidth,
+    responsive: {
+      tablet: { xPct: 0.68, y: 74 + offset, widthPct: 0.24, height: 180 },
+      mobile: { xPct: 0.58, y: 38 + offset, widthPct: 0.3, height: 96, opacity: 0.12 },
+    },
+  } as RectangleElement;
 }
 
 async function readJson<T>(r: Response): Promise<T | null> {
@@ -339,6 +637,9 @@ const ICONS = {
   link: "M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244",
   x: "M6 18 18 6M6 6l12 12",
   eye: "M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.964-7.178ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  lock: "M7.75 10.75V8a4.25 4.25 0 0 1 8.5 0v2.75M6.75 10.75h10.5A1.75 1.75 0 0 1 19 12.5v5.75A1.75 1.75 0 0 1 17.25 20H6.75A1.75 1.75 0 0 1 5 18.25V12.5A1.75 1.75 0 0 1 6.75 10.75Z",
+  unlock: "M8 10.75V8a4.25 4.25 0 0 1 7.46-2.78M6.75 10.75h10.5A1.75 1.75 0 0 1 19 12.5v5.75A1.75 1.75 0 0 1 17.25 20H6.75A1.75 1.75 0 0 1 5 18.25V12.5A1.75 1.75 0 0 1 6.75 10.75Z",
+  copy: "M8.75 8.75h8.5A1.75 1.75 0 0 1 19 10.5v6.75A1.75 1.75 0 0 1 17.25 19h-8.5A1.75 1.75 0 0 1 7 17.25V10.5a1.75 1.75 0 0 1 1.75-1.75ZM5 15.25h-.25A1.75 1.75 0 0 1 3 13.5V6.75A1.75 1.75 0 0 1 4.75 5h8.5A1.75 1.75 0 0 1 15 6.75V7",
 };
 
 // ─── Color input helper ───────────────────────────────────────────────────────
@@ -435,6 +736,223 @@ function SelectRow({
   );
 }
 
+// ─── Interaction card ─────────────────────────────────────────────────────────
+
+const TRIGGER_OPTIONS: { value: InteractionTrigger; label: string }[] = [
+  { value: "page-load",        label: "Page load"       },
+  { value: "scroll-into-view", label: "On scroll"       },
+  { value: "scroll-parallax",  label: "Parallax scroll" },
+  { value: "hover",            label: "On hover"        },
+  { value: "click",            label: "On click"        },
+];
+
+const ANIMATION_EFFECT_OPTIONS: { value: AnimationEffect | "navigate"; label: string }[] = [
+  { value: "fade-in",    label: "Fade in"    },
+  { value: "slide-up",   label: "Slide up"   },
+  { value: "slide-down", label: "Slide down" },
+  { value: "slide-left", label: "Slide left" },
+  { value: "slide-right",label: "Slide right"},
+  { value: "scale-up",   label: "Scale up"   },
+  { value: "bounce",     label: "Bounce"     },
+  { value: "pulse",      label: "Pulse"      },
+];
+
+function InteractionCard({
+  ix,
+  elementId,
+  pages,
+  onChange,
+  onDelete,
+}: {
+  ix: ElementInteraction;
+  elementId: string;
+  pages: PageSummary[];
+  onChange: (updated: ElementInteraction) => void;
+  onDelete: () => void;
+}) {
+  const isParallax  = ix.trigger === "scroll-parallax";
+  const isNavigate  = ix.action === "navigate";
+  const effectValue: string = isNavigate ? "navigate" : (ix.effect ?? "fade-in");
+  const isSlide     = typeof ix.effect === "string" && ix.effect.startsWith("slide");
+  const isScale     = ix.effect === "scale-up";
+  const canLoop     = !isNavigate && !isParallax && ix.effect !== undefined;
+  const canReverse  = ix.trigger === "hover" && !isNavigate;
+  const canStagger  = ix.trigger === "scroll-into-view" && !isNavigate;
+
+  const effectOptions = ix.trigger === "click"
+    ? [{ value: "navigate", label: "Navigate to page" }, ...ANIMATION_EFFECT_OPTIONS]
+    : ANIMATION_EFFECT_OPTIONS;
+
+  function handleEffectChange(val: string) {
+    if (val === "navigate") {
+      onChange({ ...ix, action: "navigate", effect: undefined, targetPageId: pages[0]?.id ?? "", targetSlug: pages[0]?.slug ?? "", transition: ix.transition ?? "none" });
+    } else {
+      onChange({ ...ix, action: undefined, effect: val as AnimationEffect, targetPageId: undefined, targetSlug: undefined });
+    }
+  }
+
+  function previewAnimation() {
+    window.dispatchEvent(new CustomEvent("cms-preview-interaction", { detail: { elementId, interaction: ix } }));
+  }
+
+  const ROW = "w-full rounded-lg border border-white/10 bg-[#1a1c1f] px-2 py-1.5 text-[11px] text-white outline-none focus:border-[#68a1ff]";
+  const TOGGLE = (active: boolean) =>
+    `rounded px-2 py-0.5 text-[10px] transition ${active ? "bg-[#68a1ff] text-white" : "bg-white/5 text-slate-500 hover:bg-white/10 hover:text-white"}`;
+
+  return (
+    <div className="space-y-2 rounded-xl border border-white/8 bg-[#181a1d] p-2.5">
+      {/* Trigger → Effect row */}
+      <div className="flex items-center gap-1.5">
+        <select className={`flex-1 ${ROW}`} value={ix.trigger}
+          onChange={(e) => onChange({ ...ix, trigger: e.target.value as InteractionTrigger })}>
+          {TRIGGER_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        {!isParallax && (
+          <>
+            <span className="text-[10px] text-slate-600">→</span>
+            <select className={`flex-1 ${ROW}`} value={effectValue}
+              onChange={(e) => handleEffectChange(e.target.value)}>
+              {effectOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </>
+        )}
+        <button type="button" onClick={onDelete}
+          className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-slate-600 hover:text-rose-400">
+          ✕
+        </button>
+      </div>
+
+      {/* Parallax controls */}
+      {isParallax && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="block">
+            <span className="mb-0.5 block text-[9px] text-slate-600">Speed (0=fixed, 0.5=slow, 1=normal)</span>
+            <input type="number" min={-2} max={2} step={0.05} className={ROW}
+              value={ix.parallaxSpeed ?? 0.3}
+              onChange={(e) => onChange({ ...ix, parallaxSpeed: Number(e.target.value) })} />
+          </label>
+          <label className="block">
+            <span className="mb-0.5 block text-[9px] text-slate-600">Axis</span>
+            <select className={ROW} value={ix.parallaxAxis ?? "y"}
+              onChange={(e) => onChange({ ...ix, parallaxAxis: e.target.value as "x" | "y" })}>
+              <option value="y">Vertical (Y)</option>
+              <option value="x">Horizontal (X)</option>
+            </select>
+          </label>
+        </div>
+      )}
+
+      {/* Navigate controls */}
+      {isNavigate && (
+        <div className="space-y-1.5">
+          <select className={ROW} value={ix.targetPageId ?? ""}
+            onChange={(e) => {
+              const page = pages.find((p) => p.id === e.target.value);
+              onChange({ ...ix, targetPageId: e.target.value, targetSlug: page?.slug ?? "" });
+            }}>
+            {pages.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+          </select>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-slate-500">Transition</span>
+            <select className={`flex-1 ${ROW}`} value={ix.transition ?? "none"}
+              onChange={(e) => onChange({ ...ix, transition: e.target.value as "none" | "fade" })}>
+              <option value="none">None</option>
+              <option value="fade">Fade</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* Animation timing controls */}
+      {!isNavigate && !isParallax && ix.effect && (
+        <div className="grid grid-cols-3 gap-1.5">
+          <label className="block">
+            <span className="mb-0.5 block text-[9px] text-slate-600">Duration</span>
+            <div className="flex items-center gap-1">
+              <input type="number" min={0.1} max={5} step={0.1} className={ROW}
+                value={ix.duration ?? 0.5}
+                onChange={(e) => onChange({ ...ix, duration: Number(e.target.value) })} />
+              <span className="text-[9px] text-slate-600">s</span>
+            </div>
+          </label>
+          <label className="block">
+            <span className="mb-0.5 block text-[9px] text-slate-600">Delay</span>
+            <div className="flex items-center gap-1">
+              <input type="number" min={0} max={5} step={0.1} className={ROW}
+                value={ix.delay ?? 0}
+                onChange={(e) => onChange({ ...ix, delay: Number(e.target.value) })} />
+              <span className="text-[9px] text-slate-600">s</span>
+            </div>
+          </label>
+          <label className="block">
+            <span className="mb-0.5 block text-[9px] text-slate-600">Easing</span>
+            <select className={ROW} value={ix.easing ?? "ease-out"}
+              onChange={(e) => onChange({ ...ix, easing: e.target.value as InteractionEasing })}>
+              <option value="ease">Ease</option>
+              <option value="ease-in">In</option>
+              <option value="ease-out">Out</option>
+              <option value="ease-in-out">In-Out</option>
+              <option value="linear">Linear</option>
+            </select>
+          </label>
+          {(isSlide || isScale) && (
+            <label className="col-span-3 block">
+              <span className="mb-0.5 block text-[9px] text-slate-600">
+                {isSlide ? "Distance (px)" : "Scale from"}
+              </span>
+              <input type="number"
+                min={isSlide ? 4 : 0.1} max={isSlide ? 300 : 0.99} step={isSlide ? 4 : 0.05}
+                className={ROW}
+                value={isSlide ? (ix.distance ?? 48) : (ix.scale ?? 0.85)}
+                onChange={(e) => onChange(isSlide ? { ...ix, distance: Number(e.target.value) } : { ...ix, scale: Number(e.target.value) })} />
+            </label>
+          )}
+        </div>
+      )}
+
+      {/* Behaviour toggles + preview */}
+      {!isParallax && (
+        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          {canLoop && (
+            <button type="button" className={TOGGLE(!!ix.loop)}
+              onClick={() => onChange({ ...ix, loop: !ix.loop })}>
+              ↻ Loop
+            </button>
+          )}
+          {canReverse && (
+            <button type="button" className={TOGGLE(!!ix.reverseOnLeave)}
+              onClick={() => onChange({ ...ix, reverseOnLeave: !ix.reverseOnLeave })}>
+              ⇆ Reverse on leave
+            </button>
+          )}
+          {canStagger && (
+            <button type="button" className={TOGGLE(ix.stagger !== undefined)}
+              onClick={() => onChange({ ...ix, stagger: ix.stagger !== undefined ? undefined : 0.1 })}>
+              ≋ Stagger
+            </button>
+          )}
+          {canStagger && ix.stagger !== undefined && (
+            <div className="flex items-center gap-1 ml-1">
+              <input type="number" min={0.02} max={1} step={0.02}
+                className="w-14 rounded border border-white/10 bg-[#1a1c1f] px-1.5 py-0.5 text-[10px] text-white outline-none focus:border-[#68a1ff]"
+                value={ix.stagger}
+                onChange={(e) => onChange({ ...ix, stagger: Number(e.target.value) })} />
+              <span className="text-[9px] text-slate-600">s/item</span>
+            </div>
+          )}
+          {ix.effect && (
+            <button type="button"
+              className="ml-auto rounded px-2 py-0.5 text-[10px] text-[#68a1ff] transition hover:text-white"
+              onClick={previewAnimation}>
+              ▶ Preview
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Element inspector panel ──────────────────────────────────────────────────
 
 function ElementInspector({
@@ -442,6 +960,7 @@ function ElementInspector({
   pages,
   sections,
   frameWidth,
+  viewport,
   onElementChange,
   onElementDelete,
 }: {
@@ -450,6 +969,7 @@ function ElementInspector({
   sections: PageSectionInstance[];
   /** Pixel width of the current frame — used to convert % ↔ px for section-scoped elements. */
   frameWidth: number;
+  viewport: FrameViewportPreset;
   onElementChange: (updates: Partial<FreeElement>) => void;
   onElementDelete: () => void;
 }) {
@@ -457,7 +977,44 @@ function ElementInspector({
     onElementChange(updates);
   }
 
-  const interaction = element.interactions[0] ?? null;
+  const viewportOverride = element.responsive?.[viewport];
+  const currentX = element.sectionId
+    ? ((viewportOverride?.xPct ?? element.xPct ?? element.x / frameWidth) * 100)
+    : (viewportOverride?.x ?? element.x);
+  const currentY = viewportOverride?.y ?? element.y;
+  const currentWidth = element.sectionId
+    ? ((viewportOverride?.widthPct ?? element.widthPct ?? element.width / frameWidth) * 100)
+    : (viewportOverride?.width ?? element.width);
+  const currentHeight = viewportOverride?.height ?? element.height;
+  const currentOpacity = viewportOverride?.opacity ?? element.opacity;
+  const currentVisibility =
+    viewportOverride?.visible !== undefined
+      ? viewportOverride.visible === false
+        ? "hidden"
+        : "visible"
+      : viewport === "mobile" && element.mobile?.visible === false
+      ? "hidden"
+      : viewport === "desktop" && element.desktop?.visible === false
+      ? "hidden"
+      : "visible";
+  const currentRotation = viewportOverride?.rotation ?? element.rotation ?? 0;
+  const currentClipShape = viewportOverride?.clipShape ?? element.clipShape ?? "none";
+  const currentCustomClipPath = viewportOverride?.customClipPath ?? element.customClipPath ?? "";
+  const currentBoxShadow = viewportOverride?.boxShadow ?? element.boxShadow ?? "";
+  const currentFilterBlur = viewportOverride?.filterBlur ?? element.filterBlur ?? 0;
+  const currentBackdropBlur = viewportOverride?.backdropBlur ?? element.backdropBlur ?? 0;
+  const currentBlendMode = viewportOverride?.mixBlendMode ?? element.mixBlendMode ?? "normal";
+
+  function changeViewport(patch: Parameters<typeof patchViewportOverride>[2]) {
+    change(patchViewportOverride(element, viewport, patch));
+  }
+
+  function clearViewportOverride() {
+    const responsive = { ...(element.responsive ?? {}) };
+    delete responsive[viewport];
+    change({ responsive });
+  }
+
   const scopedSection = element.sectionId
     ? sections.find((s) => s.id === element.sectionId)
     : null;
@@ -485,9 +1042,47 @@ function ElementInspector({
         </label>
       </div>
 
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          className={cn(
+            "rounded-xl border px-3 py-2 text-xs font-semibold transition",
+            element.locked
+              ? "border-amber-400/25 bg-amber-500/12 text-amber-100"
+              : "border-white/10 bg-white/4 text-slate-300 hover:bg-white/8",
+          )}
+          onClick={() => change({ locked: !element.locked })}
+          type="button"
+        >
+          {element.locked ? "Locked" : "Unlocked"}
+        </button>
+        <button
+          className="rounded-xl border border-white/10 bg-white/4 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/8"
+          onClick={() => changeViewport({ visible: currentVisibility === "hidden" })}
+          type="button"
+        >
+          {currentVisibility === "hidden" ? "Show layer" : "Hide layer"}
+        </button>
+      </div>
+
       {/* Geometry */}
       <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
-        <p className="mb-3 text-xs uppercase tracking-[0.18em] text-slate-500">Geometry</p>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <p className="text-xs uppercase tracking-[0.18em] text-slate-500">Geometry</p>
+          <div className="flex items-center gap-2">
+            {viewportOverride && (
+              <button
+                className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-300 transition hover:bg-white/10"
+                onClick={clearViewportOverride}
+                type="button"
+              >
+                Reset
+              </button>
+            )}
+            <span className="rounded-full border border-[#4d8dff]/30 bg-[#4d8dff]/8 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#9dc1ff]">
+              {viewport === "desktop" ? "Desktop / base" : `${viewport} override`}
+            </span>
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-2">
           {element.sectionId ? (
             // Section-scoped: X and W as % of frame width, Y and H as px
@@ -497,10 +1092,10 @@ function ElementInspector({
                 <input
                   className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
                   min="0" max="100" step="0.1" type="number"
-                  value={+((element.xPct ?? element.x / frameWidth) * 100).toFixed(1)}
+                  value={+(currentX).toFixed(1)}
                   onChange={(e) => {
                     const pct = Number(e.target.value) / 100;
-                    change({ xPct: pct, x: Math.round(pct * frameWidth) });
+                    changeViewport({ xPct: pct, x: Math.round(pct * frameWidth) });
                   }}
                 />
               </label>
@@ -509,8 +1104,8 @@ function ElementInspector({
                 <input
                   className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
                   min="0" step="1" type="number"
-                  value={Math.round(element.y)}
-                  onChange={(e) => change({ y: Number(e.target.value) })}
+                  value={Math.round(currentY)}
+                  onChange={(e) => changeViewport({ y: Number(e.target.value) })}
                 />
               </label>
               <label className="block">
@@ -518,10 +1113,10 @@ function ElementInspector({
                 <input
                   className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
                   min="0" max="100" step="0.1" type="number"
-                  value={+((element.widthPct ?? element.width / frameWidth) * 100).toFixed(1)}
+                  value={+(currentWidth).toFixed(1)}
                   onChange={(e) => {
                     const pct = Number(e.target.value) / 100;
-                    change({ widthPct: pct, width: Math.round(pct * frameWidth) });
+                    changeViewport({ widthPct: pct, width: Math.round(pct * frameWidth) });
                   }}
                 />
               </label>
@@ -530,21 +1125,26 @@ function ElementInspector({
                 <input
                   className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
                   min="0" step="1" type="number"
-                  value={Math.round(element.height)}
-                  onChange={(e) => change({ height: Number(e.target.value) })}
+                  value={Math.round(currentHeight)}
+                  onChange={(e) => changeViewport({ height: Number(e.target.value) })}
                 />
               </label>
             </>
           ) : (
             // Page-level: all in pixels
-            (["x", "y", "width", "height"] as const).map((key) => (
-              <label key={key} className="block">
-                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">{key.toUpperCase()}</span>
+            ([
+              { key: "x", value: currentX },
+              { key: "y", value: currentY },
+              { key: "width", value: currentWidth },
+              { key: "height", value: currentHeight },
+            ] as const).map((item) => (
+              <label key={item.key} className="block">
+                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">{item.key.toUpperCase()}</span>
                 <input
                   className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
                   min="0" step="1" type="number"
-                  value={Math.round(element[key])}
-                  onChange={(e) => change({ [key]: Number(e.target.value) })}
+                  value={Math.round(item.value)}
+                  onChange={(e) => changeViewport({ [item.key]: Number(e.target.value) })}
                 />
               </label>
             ))
@@ -556,30 +1156,23 @@ function ElementInspector({
             max={1}
             min={0}
             step={0.01}
-            value={element.opacity}
-            onChange={(v) => change({ opacity: v })}
+            value={currentOpacity}
+            onChange={(v) => changeViewport({ opacity: v })}
+          />
+          <NumberRow
+            label="Layer order"
+            min={0}
+            value={element.zIndex}
+            onChange={(v) => change({ zIndex: Math.round(v) })}
           />
           <SelectRow
-            label="On mobile"
-            value={element.mobile?.visible === false ? "hidden" : "visible"}
+            label={`On ${viewport}`}
+            value={currentVisibility}
             options={[
               { label: "Visible", value: "visible" },
               { label: "Hidden",  value: "hidden"  },
             ]}
-            onChange={(v) =>
-              change({ mobile: { ...element.mobile, visible: v !== "hidden" } })
-            }
-          />
-          <SelectRow
-            label="On desktop"
-            value={element.desktop?.visible === false ? "hidden" : "visible"}
-            options={[
-              { label: "Visible", value: "visible" },
-              { label: "Hidden", value: "hidden" },
-            ]}
-            onChange={(v) =>
-              change({ desktop: { ...element.desktop, visible: v !== "hidden" } })
-            }
+            onChange={(v) => changeViewport({ visible: v !== "hidden" })}
           />
         </div>
       </div>
@@ -588,14 +1181,99 @@ function ElementInspector({
       <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
         <p className="mb-3 text-xs uppercase tracking-[0.18em] text-slate-500">Appearance</p>
         <div className="space-y-2">
+          <SelectRow
+            label="Mask"
+            value={currentClipShape}
+            options={CLIP_SHAPE_OPTIONS}
+            onChange={(v) => changeViewport({ clipShape: v as ElementClipShape })}
+          />
+          <div className="block">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-xs text-slate-400">Clip-path override</span>
+              <span className="text-[10px] italic text-slate-600">overrides Mask above</span>
+            </div>
+            <input
+              className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-[#68a1ff]"
+              placeholder="e.g. polygon(0 0, 100% 0, 50% 100%)"
+              value={currentCustomClipPath}
+              onChange={(e) => changeViewport({ customClipPath: e.target.value })}
+            />
+          </div>
+          <NumberRow label="Rotate" min={-180} max={180} value={currentRotation} onChange={(v) => changeViewport({ rotation: v })} />
+          <div className="block">
+            <span className="mb-1.5 block text-xs text-slate-400">Shadow</span>
+            <div className="mb-2 flex gap-1">
+              {(
+                [
+                  { label: "None",   value: "" },
+                  { label: "Soft",   value: "0 4px 16px rgba(0,0,0,0.12)" },
+                  { label: "Medium", value: "0 8px 32px rgba(0,0,0,0.2)" },
+                  { label: "Strong", value: "0 24px 80px rgba(15,23,42,0.3)" },
+                ] as const
+              ).map(({ label, value }) => (
+                <button
+                  key={label}
+                  type="button"
+                  className={`flex-1 rounded-lg py-1 text-[10px] transition ${
+                    currentBoxShadow === value
+                      ? "bg-[#68a1ff] text-white"
+                      : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                  }`}
+                  onClick={() => changeViewport({ boxShadow: value })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <input
+              className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-[#68a1ff]"
+              placeholder="custom: e.g. 0 8px 32px rgba(0,0,0,0.2)"
+              value={currentBoxShadow}
+              onChange={(e) => changeViewport({ boxShadow: e.target.value })}
+            />
+          </div>
+          <NumberRow label="Blur" min={0} max={40} step={0.5} value={currentFilterBlur} onChange={(v) => changeViewport({ filterBlur: v })} />
+          <NumberRow label="Backdrop blur" min={0} max={40} step={0.5} value={currentBackdropBlur} onChange={(v) => changeViewport({ backdropBlur: v })} />
+          <SelectRow
+            label="Blend"
+            value={currentBlendMode}
+            options={BLEND_MODE_OPTIONS}
+            onChange={(v) => changeViewport({ mixBlendMode: v as ElementBlendMode })}
+          />
           {element.type === "rectangle" && (
             <>
-              <ColorRow label="Fill" value={(element as RectangleElement).fill} onChange={(v) => change({ fill: v } as Partial<RectangleElement>)} />
-              <NumberRow label="Radius" value={(element as RectangleElement).borderRadius} onChange={(v) => change({ borderRadius: v } as Partial<RectangleElement>)} />
-              <NumberRow label="Border width" value={(element as RectangleElement).borderWidth} onChange={(v) => change({ borderWidth: v } as Partial<RectangleElement>)} />
-              {(element as RectangleElement).borderWidth > 0 && (
-                <ColorRow label="Border color" value={(element as RectangleElement).borderColor} onChange={(v) => change({ borderColor: v } as Partial<RectangleElement>)} />
+              <ColorRow label="Fill" value={viewportOverride?.fill ?? (element as RectangleElement).fill} onChange={(v) => changeViewport({ fill: v })} />
+              <NumberRow label="Radius" value={viewportOverride?.borderRadius ?? (element as RectangleElement).borderRadius} onChange={(v) => changeViewport({ borderRadius: v })} />
+              <NumberRow label="Border width" value={viewportOverride?.borderWidth ?? (element as RectangleElement).borderWidth} onChange={(v) => changeViewport({ borderWidth: v })} />
+              {(viewportOverride?.borderWidth ?? (element as RectangleElement).borderWidth) > 0 && (
+                <ColorRow label="Border color" value={viewportOverride?.borderColor ?? (element as RectangleElement).borderColor} onChange={(v) => changeViewport({ borderColor: v })} />
               )}
+              <div className="block pt-2">
+                <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">Image fill</span>
+                <ImageUploadField
+                  value={viewportOverride?.backgroundImageUrl ?? (element as RectangleElement).backgroundImageUrl ?? ""}
+                  onChange={(url) => changeViewport({ backgroundImageUrl: url })}
+                />
+              </div>
+              <SelectRow
+                label="Fill fit"
+                value={viewportOverride?.backgroundImageFit ?? (element as RectangleElement).backgroundImageFit ?? "cover"}
+                options={[
+                  { label: "Cover", value: "cover" },
+                  { label: "Contain", value: "contain" },
+                  { label: "Stretch", value: "100% 100%" },
+                ]}
+                onChange={(v) => changeViewport({ backgroundImageFit: v as "cover" | "contain" | "100% 100%" })}
+              />
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-400">Fill position</span>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  placeholder="center, 40% 50%, top right"
+                  value={viewportOverride?.backgroundImagePosition ?? (element as RectangleElement).backgroundImagePosition ?? "center"}
+                  onChange={(e) => changeViewport({ backgroundImagePosition: e.target.value })}
+                />
+              </label>
             </>
           )}
           {element.type === "text" && (
@@ -608,29 +1286,36 @@ function ElementInspector({
                   onChange={(e) => change({ content: e.target.value } as Partial<TextElement>)}
                 />
               </label>
-              <ColorRow label="Color" value={(element as TextElement).color} onChange={(v) => change({ color: v } as Partial<TextElement>)} />
-              <NumberRow label="Font size" min={6} value={(element as TextElement).fontSize} onChange={(v) => change({ fontSize: v } as Partial<TextElement>)} />
-              <SelectRow label="Weight" value={(element as TextElement).fontWeight} options={[
+              <ColorRow label="Color" value={viewportOverride?.color ?? (element as TextElement).color} onChange={(v) => changeViewport({ color: v })} />
+              <NumberRow label="Font size" min={6} value={viewportOverride?.fontSize ?? (element as TextElement).fontSize} onChange={(v) => changeViewport({ fontSize: v })} />
+              <SelectRow label="Weight" value={viewportOverride?.fontWeight ?? (element as TextElement).fontWeight} options={[
                 { label: "Normal", value: "normal" }, { label: "Medium", value: "medium" },
                 { label: "Semibold", value: "semibold" }, { label: "Bold", value: "bold" },
-              ]} onChange={(v) => change({ fontWeight: v } as Partial<TextElement>)} />
-              <SelectRow label="Align" value={(element as TextElement).textAlign} options={[
+              ]} onChange={(v) => changeViewport({ fontWeight: v })} />
+              <SelectRow label="Align" value={viewportOverride?.textAlign ?? (element as TextElement).textAlign} options={[
                 { label: "Left", value: "left" }, { label: "Center", value: "center" }, { label: "Right", value: "right" },
-              ]} onChange={(v) => change({ textAlign: v } as Partial<TextElement>)} />
+              ]} onChange={(v) => changeViewport({ textAlign: v as "left" | "center" | "right" })} />
+              <NumberRow label="Line height" min={0.8} max={3} step={0.05} value={viewportOverride?.lineHeight ?? (element as TextElement).lineHeight} onChange={(v) => changeViewport({ lineHeight: v })} />
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-400">Fallback href</span>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  placeholder="/page or https://..."
+                  value={(element as TextElement).href ?? ""}
+                  onChange={(e) => change({ href: e.target.value } as Partial<TextElement>)}
+                />
+              </label>
             </>
           )}
           {element.type === "image" && (
             <>
-              <label className="block">
-                <span className="mb-1 block text-xs text-slate-400">Image URL</span>
-                <input
-                  className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
-                  placeholder="https://..."
-                  type="url"
+              <div className="block">
+                <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">Image</span>
+                <ImageUploadField
                   value={(element as ImageElement).src}
-                  onChange={(e) => change({ src: e.target.value } as Partial<ImageElement>)}
+                  onChange={(url) => change({ src: url } as Partial<ImageElement>)}
                 />
-              </label>
+              </div>
               <label className="block">
                 <span className="mb-1 block text-xs text-slate-400">Alt text</span>
                 <input
@@ -639,10 +1324,19 @@ function ElementInspector({
                   onChange={(e) => change({ alt: e.target.value } as Partial<ImageElement>)}
                 />
               </label>
-              <SelectRow label="Fit" value={(element as ImageElement).objectFit} options={[
+              <SelectRow label="Fit" value={viewportOverride?.objectFit ?? (element as ImageElement).objectFit} options={[
                 { label: "Cover", value: "cover" }, { label: "Contain", value: "contain" }, { label: "Fill", value: "fill" },
-              ]} onChange={(v) => change({ objectFit: v } as Partial<ImageElement>)} />
-              <NumberRow label="Radius" value={(element as ImageElement).borderRadius} onChange={(v) => change({ borderRadius: v } as Partial<ImageElement>)} />
+              ]} onChange={(v) => changeViewport({ objectFit: v as "cover" | "contain" | "fill" })} />
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-400">Focal position</span>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+                  placeholder="center, 35% 45%, top right"
+                  value={viewportOverride?.objectPosition ?? (element as ImageElement).objectPosition ?? "center"}
+                  onChange={(e) => changeViewport({ objectPosition: e.target.value })}
+                />
+              </label>
+              <NumberRow label="Radius" value={viewportOverride?.borderRadius ?? (element as ImageElement).borderRadius} onChange={(v) => changeViewport({ borderRadius: v })} />
             </>
           )}
           {element.type === "button" && (
@@ -655,14 +1349,18 @@ function ElementInspector({
                   onChange={(e) => change({ label: e.target.value } as Partial<ButtonElement>)}
                 />
               </label>
-              <ColorRow label="Fill" value={(element as ButtonElement).fill} onChange={(v) => change({ fill: v } as Partial<ButtonElement>)} />
-              <ColorRow label="Text color" value={(element as ButtonElement).textColor} onChange={(v) => change({ textColor: v } as Partial<ButtonElement>)} />
-              <NumberRow label="Radius" value={(element as ButtonElement).borderRadius} onChange={(v) => change({ borderRadius: v } as Partial<ButtonElement>)} />
-              <NumberRow label="Font size" min={8} value={(element as ButtonElement).fontSize} onChange={(v) => change({ fontSize: v } as Partial<ButtonElement>)} />
-              <SelectRow label="Weight" value={(element as ButtonElement).fontWeight} options={[
+              <ColorRow label="Fill" value={viewportOverride?.fill ?? (element as ButtonElement).fill} onChange={(v) => changeViewport({ fill: v })} />
+              <ColorRow label="Text color" value={viewportOverride?.textColor ?? (element as ButtonElement).textColor} onChange={(v) => changeViewport({ textColor: v })} />
+              <NumberRow label="Radius" value={viewportOverride?.borderRadius ?? (element as ButtonElement).borderRadius} onChange={(v) => changeViewport({ borderRadius: v })} />
+              <NumberRow label="Font size" min={8} value={viewportOverride?.fontSize ?? (element as ButtonElement).fontSize} onChange={(v) => changeViewport({ fontSize: v })} />
+              <SelectRow label="Weight" value={viewportOverride?.fontWeight ?? (element as ButtonElement).fontWeight} options={[
                 { label: "Normal", value: "normal" }, { label: "Medium", value: "medium" },
                 { label: "Semibold", value: "semibold" }, { label: "Bold", value: "bold" },
-              ]} onChange={(v) => change({ fontWeight: v } as Partial<ButtonElement>)} />
+              ]} onChange={(v) => changeViewport({ fontWeight: v })} />
+              <NumberRow label="Border width" value={viewportOverride?.borderWidth ?? (element as ButtonElement).borderWidth} onChange={(v) => changeViewport({ borderWidth: v })} />
+              {(viewportOverride?.borderWidth ?? (element as ButtonElement).borderWidth) > 0 && (
+                <ColorRow label="Border color" value={viewportOverride?.borderColor ?? (element as ButtonElement).borderColor} onChange={(v) => changeViewport({ borderColor: v })} />
+              )}
               <label className="block">
                 <span className="mb-1 block text-xs text-slate-400">Fallback href</span>
                 <input
@@ -677,78 +1375,58 @@ function ElementInspector({
         </div>
       </div>
 
-      {/* Prototype interactions */}
+      {/* Interactions */}
       <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
         <div className="mb-3 flex items-center justify-between">
-          <p className="text-xs uppercase tracking-[0.18em] text-slate-500">Interaction</p>
-          {interaction ? (
-            <button
-              className="text-xs text-rose-300 hover:text-rose-100"
-              onClick={() => change({ interactions: [] })}
-              type="button"
-            >
-              Remove
-            </button>
-          ) : (
-            <button
-              className="text-xs text-[#68a1ff] hover:text-white"
-              onClick={() =>
-                change({
-                  interactions: [
-                    {
-                      trigger: "click",
-                      action: "navigate",
-                      targetPageId: pages[0]?.id ?? "",
-                      targetSlug: pages[0]?.slug ?? "",
-                      transition: "none",
-                    },
-                  ],
-                })
-              }
-              type="button"
-            >
-              + Add
-            </button>
-          )}
+          <p className="text-xs uppercase tracking-[0.18em] text-slate-500">Interactions</p>
+          <button
+            type="button"
+            className="text-xs text-[#68a1ff] hover:text-white"
+            onClick={() =>
+              change({
+                interactions: [
+                  ...element.interactions,
+                  {
+                    id: crypto.randomUUID(),
+                    trigger: "scroll-into-view" as const,
+                    effect: "fade-in" as const,
+                    duration: 0.6,
+                    delay: 0,
+                    easing: "ease-out" as const,
+                    distance: 48,
+                  },
+                ],
+              })
+            }
+          >
+            + Add
+          </button>
         </div>
-        {interaction && (
+        {element.interactions.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No interactions yet. Click + Add to animate this element on scroll, hover, click, or page load.
+          </p>
+        ) : (
           <div className="space-y-2">
-            <div className="text-xs text-slate-400">On click → navigate to</div>
-            <select
-              className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
-              value={interaction.targetPageId}
-              onChange={(e) => {
-                const page = pages.find((p) => p.id === e.target.value);
-                change({
-                  interactions: [
-                    {
-                      ...interaction,
-                      targetPageId: e.target.value,
-                      targetSlug: page?.slug ?? "",
-                    },
-                  ],
-                });
-              }}
-            >
-              {pages.map((p) => (
-                <option key={p.id} value={p.id}>{p.title} — {slugToPath(p.slug)}</option>
-              ))}
-            </select>
-            <SelectRow
-              label="Transition"
-              value={interaction.transition}
-              options={[
-                { label: "None", value: "none" },
-                { label: "Fade", value: "fade" },
-              ]}
-              onChange={(v) =>
-                change({ interactions: [{ ...interaction, transition: v as "none" | "fade" }] })
-              }
-            />
+            {element.interactions.map((ix, i) => (
+              <InteractionCard
+                key={ix.id ?? i}
+                ix={ix}
+                elementId={element.id}
+                pages={pages}
+                onChange={(updated) =>
+                  change({
+                    interactions: element.interactions.map((x, j) => (j === i ? updated : x)),
+                  })
+                }
+                onDelete={() =>
+                  change({
+                    interactions: element.interactions.filter((_, j) => j !== i),
+                  })
+                }
+              />
+            ))}
           </div>
-        )}
-        {!interaction && (
-          <p className="text-xs text-slate-500">No interaction. Click + Add to link this element to a page.</p>
         )}
       </div>
 
@@ -771,16 +1449,20 @@ function SectionInspector({
   allSections,
   currentElements,
   selectedSubTarget,
+  activeViewport,
   onSectionChange,
   onSectionDelete,
   onSectionMove,
   onAddNavbarLink,
   onAddNavbarMobileItem,
+  onAddHeroItem,
+  onSeedHero,
 }: {
   section: PageSectionInstance;
   allSections: PageSectionInstance[];
   currentElements: FreeElement[];
   selectedSubTarget: SectionSubTarget;
+  activeViewport: FrameViewportPreset;
   onSectionChange: (id: string, props: Record<string, unknown>) => void;
   onSectionDelete: (id: string) => void;
   onSectionMove: (id: string, dir: "up" | "down") => void;
@@ -789,6 +1471,11 @@ function SectionInspector({
     sectionId: string,
     kind: NavbarMobileBarItemKind,
   ) => void;
+  onAddHeroItem: (
+    sectionId: string,
+    kind: "text" | "button" | "image" | "shape",
+  ) => void;
+  onSeedHero: (sectionId: string, preset?: HeroSeedPreset) => void;
 }) {
   const definition = getSectionDefinition(section.type);
   const props = mergeSectionProps(definition.defaultProps, section.props);
@@ -803,6 +1490,13 @@ function SectionInspector({
     const value = props[labelKey];
     return typeof value === "string" && value.trim().length > 0;
   }).length;
+  const heroElements = currentElements.filter((el) => el.sectionId === section.id);
+  const heroElementCounts = {
+    text: heroElements.filter((el) => el.type === "text").length,
+    button: heroElements.filter((el) => el.type === "button").length,
+    image: heroElements.filter((el) => el.type === "image").length,
+    shape: heroElements.filter((el) => el.type === "rectangle").length,
+  };
   const selectedLinkSlot =
     selectedSubTarget?.kind === "link" && selectedSubTarget.index !== undefined
       ? NAVBAR_LINK_SLOTS[selectedSubTarget.index] ?? null
@@ -933,131 +1627,6 @@ function SectionInspector({
       ? `Mobile link ${selectedSubTarget.index + 1}`
       : null;
 
-  const heroWeightOptions = WEIGHT_OPTIONS;
-  const heroAlignOptions = [
-    { label: "Left", value: "left" },
-    { label: "Center", value: "center" },
-    { label: "Right", value: "right" },
-  ] as const;
-  const heroYesNo = [
-    { label: "Yes", value: "yes" },
-    { label: "No",  value: "no"  },
-  ] as const;
-
-  const heroTargetFields =
-    section.type === "hero" && selectedSubTarget
-      ? selectedSubTarget.kind === "background"
-      ? [
-          { key: "bgType",     label: "Type",            type: "select" as const, options: [
-            { label: "Solid", value: "solid" }, { label: "Gradient", value: "gradient" },
-          ] },
-          { key: "bgColor",    label: "Solid color",     type: "color"  as const },
-          { key: "bgGradient", label: "Gradient CSS",    type: "text"   as const },
-          { key: "minHeight",  label: "Min height (px)", type: "number" as const, min: 0, max: 1200 },
-          { key: "paddingY",   label: "Padding Y (px)",  type: "number" as const, min: 0, max: 240 },
-          { key: "paddingX",   label: "Padding X (px)",  type: "number" as const, min: 0, max: 120 },
-          { key: "layout",     label: "Layout",          type: "select" as const, options: [
-            { label: "Split (text + image)", value: "split"     },
-            { label: "Centered",             value: "centered"  },
-            { label: "Left aligned",         value: "left"      },
-            { label: "Image top",            value: "image-top" },
-          ] },
-          { key: "textAlign",  label: "Text align",      type: "select" as const, options: [...heroAlignOptions] },
-          { key: "maxWidth",   label: "Max width (px)",  type: "number" as const, min: 480, max: 1920 },
-          { key: "gap",        label: "Column gap (px)", type: "number" as const, min: 0, max: 160 },
-        ]
-      : selectedSubTarget.kind === "eyebrow"
-      ? [
-          { key: "eyebrowShow",         label: "Show",           type: "select" as const, options: [...heroYesNo] },
-          { key: "eyebrow",             label: "Text",           type: "text"   as const },
-          { key: "eyebrowColor",        label: "Color",          type: "color"  as const },
-          { key: "eyebrowBg",           label: "Background",     type: "color"  as const },
-          { key: "eyebrowBorderColor",  label: "Border color",   type: "color"  as const },
-          { key: "eyebrowBorderWidth",  label: "Border width",   type: "number" as const, min: 0, max: 8 },
-          { key: "eyebrowFontSize",     label: "Font size",      type: "number" as const, min: 8, max: 20 },
-          { key: "eyebrowFontWeight",   label: "Font weight",    type: "select" as const, options: [...heroWeightOptions] },
-          { key: "eyebrowBorderRadius", label: "Radius",         type: "number" as const, min: 0, max: 999 },
-          { key: "eyebrowPaddingX",     label: "Padding X",      type: "number" as const, min: 0, max: 40 },
-          { key: "eyebrowPaddingY",     label: "Padding Y",      type: "number" as const, min: 0, max: 24 },
-          { key: "eyebrowLetterSpacing",label: "Letter spacing", type: "text"   as const },
-        ]
-      : selectedSubTarget.kind === "heading"
-      ? [
-          { key: "heading",             label: "Text",           type: "textarea" as const },
-          { key: "headingColor",        label: "Color",          type: "color"    as const },
-          { key: "headingFontSize",     label: "Font size (px)", type: "number"   as const, min: 16, max: 120 },
-          { key: "headingFontWeight",   label: "Font weight",    type: "select"   as const, options: [...heroWeightOptions] },
-          { key: "headingLineHeight",   label: "Line height",    type: "number"   as const, min: 0.8, max: 2.5, step: 0.05 },
-          { key: "headingLetterSpacing",label: "Letter spacing", type: "text"     as const },
-          { key: "headingTag",          label: "HTML tag",       type: "select"   as const, options: [
-            { label: "H1", value: "h1" }, { label: "H2", value: "h2" }, { label: "H3", value: "h3" },
-          ] },
-        ]
-      : selectedSubTarget.kind === "body"
-      ? [
-          { key: "bodyShow",       label: "Show",           type: "select"   as const, options: [...heroYesNo] },
-          { key: "body",           label: "Text",           type: "textarea" as const },
-          { key: "bodyColor",      label: "Color",          type: "color"    as const },
-          { key: "bodyFontSize",   label: "Font size (px)", type: "number"   as const, min: 12, max: 32 },
-          { key: "bodyFontWeight", label: "Font weight",    type: "select"   as const, options: [...heroWeightOptions] },
-          { key: "bodyLineHeight", label: "Line height",    type: "number"   as const, min: 1, max: 2.5, step: 0.05 },
-          { key: "bodyMaxWidth",   label: "Max width (px)", type: "number"   as const, min: 0, max: 960 },
-        ]
-      : selectedSubTarget.kind === "primary"
-      ? [
-          { key: "primaryShow",         label: "Show",           type: "select" as const, options: [...heroYesNo] },
-          { key: "primaryLabel",        label: "Label",          type: "text"   as const },
-          { key: "primaryHref",         label: "Href",           type: "url"    as const },
-          { key: "primaryBg",           label: "Background",     type: "color"  as const },
-          { key: "primaryColor",        label: "Text color",     type: "color"  as const },
-          { key: "primaryBorderColor",  label: "Border color",   type: "color"  as const },
-          { key: "primaryBorderWidth",  label: "Border width",   type: "number" as const, min: 0, max: 8 },
-          { key: "primaryBorderRadius", label: "Radius",         type: "number" as const, min: 0, max: 999 },
-          { key: "primaryPaddingX",     label: "Padding X",      type: "number" as const, min: 0, max: 80 },
-          { key: "primaryPaddingY",     label: "Padding Y",      type: "number" as const, min: 0, max: 40 },
-          { key: "primaryFontSize",     label: "Font size",      type: "number" as const, min: 10, max: 28 },
-          { key: "primaryFontWeight",   label: "Font weight",    type: "select" as const, options: [...heroWeightOptions] },
-        ]
-      : selectedSubTarget.kind === "secondary"
-      ? [
-          { key: "secondaryShow",         label: "Show",         type: "select" as const, options: [...heroYesNo] },
-          { key: "secondaryLabel",        label: "Label",        type: "text"   as const },
-          { key: "secondaryHref",         label: "Href",         type: "url"    as const },
-          { key: "secondaryBg",           label: "Background",   type: "color"  as const },
-          { key: "secondaryColor",        label: "Text color",   type: "color"  as const },
-          { key: "secondaryBorderColor",  label: "Border color", type: "color"  as const },
-          { key: "secondaryBorderWidth",  label: "Border width", type: "number" as const, min: 0, max: 8 },
-          { key: "secondaryBorderRadius", label: "Radius",       type: "number" as const, min: 0, max: 999 },
-          { key: "secondaryPaddingX",     label: "Padding X",    type: "number" as const, min: 0, max: 80 },
-          { key: "secondaryPaddingY",     label: "Padding Y",    type: "number" as const, min: 0, max: 40 },
-          { key: "secondaryFontSize",     label: "Font size",    type: "number" as const, min: 10, max: 28 },
-          { key: "secondaryFontWeight",   label: "Font weight",  type: "select" as const, options: [...heroWeightOptions] },
-        ]
-      : selectedSubTarget.kind === "image"
-      ? [
-          { key: "imageShow",       label: "Show",         type: "select" as const, options: [...heroYesNo] },
-          { key: "imageUrl",        label: "URL",          type: "url"    as const },
-          { key: "imageAlt",        label: "Alt text",     type: "text"   as const },
-          { key: "imageHeight",     label: "Height (px)",  type: "number" as const, min: 80, max: 900 },
-          { key: "imageBorderRadius",label: "Radius",      type: "number" as const, min: 0, max: 60 },
-          { key: "imageShadow",     label: "Shadow CSS",   type: "text"   as const },
-          { key: "imageObjectFit",  label: "Object fit",   type: "select" as const, options: [
-            { label: "Cover", value: "cover" }, { label: "Contain", value: "contain" },
-          ] },
-        ]
-      : []
-    : [];
-
-  const heroTargetTitle =
-    selectedSubTarget?.kind === "background" ? "Background & layout"
-    : selectedSubTarget?.kind === "eyebrow"  ? "Eyebrow"
-    : selectedSubTarget?.kind === "heading"  ? "Heading"
-    : selectedSubTarget?.kind === "body"     ? "Body text"
-    : selectedSubTarget?.kind === "primary"  ? "Primary button"
-    : selectedSubTarget?.kind === "secondary"? "Secondary button"
-    : selectedSubTarget?.kind === "image"    ? "Image"
-    : null;
-
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
@@ -1186,49 +1755,145 @@ function SectionInspector({
           <div className="mb-1 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8db6ff]">
-                Mobile preview
+                Hero builder
               </p>
               <p className="mt-1 text-xs leading-5 text-slate-300">
-                Click any part of the hero — eyebrow, heading, body, buttons, or image — to reveal its controls in the inspector.
+                Build the hero from real canvas layers, then tune the selected viewport without breaking the others.
               </p>
             </div>
             <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-300">
-              390px
+              {activeViewport}
             </span>
           </div>
-          <div className="overflow-hidden rounded-[22px] border border-white/10 shadow-[0_20px_60px_rgba(15,23,42,0.35)]">
-            <div className="mx-auto w-[390px] max-w-full">
-              <HeroSection {...props} viewport="mobile" />
+          <p className="text-[11px] text-slate-400">
+            Elements: {heroElements.length} | Text {heroElementCounts.text} | Buttons {heroElementCounts.button} | Images {heroElementCounts.image} | Shapes {heroElementCounts.shape}
+          </p>
+          <div className="rounded-2xl border border-white/10 bg-[#0b1220] p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500">
+              Starter layouts
+            </p>
+            <p className="mt-1 text-[11px] leading-5 text-slate-400">
+              Add editable hero compositions as layers, then reshape each viewport from the canvas.
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {HERO_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  className="rounded-xl border border-[#4d8dff]/35 bg-[#4d8dff]/12 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#4d8dff]/22"
+                  onClick={() => onSeedHero(section.id, preset.id)}
+                  type="button"
+                >
+                  {heroElements.length === 0 ? "Seed" : "Add"} {preset.label}
+                </button>
+              ))}
             </div>
           </div>
-        </div>
-      )}
-
-      {section.type === "hero" && selectedSubTarget && heroTargetFields.length > 0 && (
-        <div className="space-y-3 rounded-2xl border border-[#4d8dff]/28 bg-[#4d8dff]/8 p-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8db6ff]">
-              {heroTargetTitle}
+          <div className="rounded-2xl border border-white/10 bg-[#0b1220] p-3">
+            <p className="text-[11px] leading-5 text-slate-400">
+              Select hero layers in the canvas to edit position, size, visibility, and styling for <span className="font-semibold text-slate-200">{activeViewport}</span>.
             </p>
-            <p className="mt-1 text-xs text-slate-300">
-              Controls for the selected hero part. Click a different part in the canvas to switch focus.
-            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {([
+                { kind: "text", label: "Add text" },
+                { kind: "button", label: "Add button" },
+                { kind: "image", label: "Add image" },
+                { kind: "shape", label: "Add shape" },
+              ] as const).map((item) => (
+                <button
+                  key={item.kind}
+                  className="rounded-xl border border-[#4d8dff]/35 bg-[#4d8dff]/12 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#4d8dff]/22"
+                  onClick={() => onAddHeroItem(section.id, item.kind)}
+                  type="button"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <InspectorFields
-            fields={heroTargetFields}
-            values={props}
-            onChange={(key, value) =>
-              onSectionChange(section.id, { ...section.props, [key]: value })
-            }
-          />
+          {heroElements.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-[#4d8dff]/35 bg-[#0b1220] p-3">
+              <p className="text-xs leading-5 text-slate-300">
+                This hero is empty. Seed a polished starter layout, then move, resize, restyle, or remove every layer.
+              </p>
+              <button
+                className="mt-3 rounded-xl border border-[#4d8dff]/35 bg-[#4d8dff]/12 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#4d8dff]/22"
+                onClick={() => onSeedHero(section.id, "split")}
+                type="button"
+              >
+                Seed starter hero
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      <InspectorFields
-        fields={definition.inspectorFields}
-        values={props}
-        onChange={(key, value) => onSectionChange(section.id, { ...section.props, [key]: value })}
-      />
+      {section.type === "hero" ? (
+        <InspectorFields
+          fields={[
+            // ── Background ──────────────────────────────────────────────────
+            { key: "_div_bg", label: "Background", type: "divider" },
+            { key: "bgType", label: "Type", type: "select", options: [
+              { label: "Solid color", value: "solid" },
+              { label: "Gradient", value: "gradient" },
+              { label: "Image", value: "image" },
+            ] },
+            { key: "bgColor", label: "Solid color", type: "color" },
+            { key: "bgImageUrl", label: "Background Image", type: "imageUpload" },
+            { key: "bgImageFit", label: "Image fit", type: "select", options: [
+              { label: "Cover", value: "cover" },
+              { label: "Contain", value: "contain" },
+            ] },
+            { key: "bgImagePosition", label: "Image position", type: "text", placeholder: "center" },
+            // ── Gradient builder ────────────────────────────────────────────
+            { key: "_div_grad", label: "Gradient Builder", type: "divider" },
+            { key: "gradientFrom", label: "From color", type: "color" },
+            { key: "gradientTo", label: "To color", type: "color" },
+            { key: "gradientAngle", label: "Angle (°)", type: "number", min: 0, max: 360 },
+            { key: "bgGradient", label: "Raw gradient CSS", type: "text", placeholder: "linear-gradient(…)" },
+            // ── Overlay ─────────────────────────────────────────────────────
+            { key: "_div_overlay", label: "Overlay", type: "divider" },
+            { key: "overlayColor", label: "Color", type: "color" },
+            { key: "overlayOpacity", label: "Opacity", type: "number", min: 0, max: 1, step: 0.05 },
+            // ── Shape ───────────────────────────────────────────────────────
+            { key: "_div_shape", label: "Shape", type: "divider" },
+            { key: "clipShape", label: "Clip shape", type: "select", options: [
+              { label: "Rectangle (none)", value: "none" },
+              { label: "Diagonal → right", value: "diagonal-right" },
+              { label: "Diagonal → left", value: "diagonal-left" },
+              { label: "Arrow down", value: "arrow-down" },
+              { label: "Chevron up", value: "chevron-up" },
+              { label: "Trapezoid", value: "trapezoid" },
+            ] },
+            { key: "clipDepth", label: "Clip depth (px)", type: "number", min: 0, max: 300 },
+            { key: "borderRadius", label: "Bottom radius (px)", type: "number", min: 0, max: 300 },
+            // ── Size & Spacing ───────────────────────────────────────────────
+            { key: "_div_size", label: "Size & Spacing", type: "divider" },
+            { key: "minHeight", label: "Desktop height (px)", type: "number", min: 0, max: 1600 },
+            { key: "tabletMinHeight", label: "Tablet height (px)", type: "number", min: 0, max: 1600 },
+            { key: "mobileMinHeight", label: "Mobile height (px)", type: "number", min: 0, max: 2000 },
+            { key: "paddingTop", label: "Padding top (px)", type: "number", min: 0, max: 500 },
+            { key: "paddingBottom", label: "Padding bottom (px)", type: "number", min: 0, max: 500 },
+          ]}
+          values={props}
+          onChange={(key, value) => {
+            const newProps: Record<string, unknown> = { ...section.props, [key]: value };
+            // Auto-rebuild bgGradient when builder fields change
+            if (key === "gradientFrom" || key === "gradientTo" || key === "gradientAngle") {
+              const from = String(key === "gradientFrom" ? value : (newProps.gradientFrom ?? "#020617"));
+              const to = String(key === "gradientTo" ? value : (newProps.gradientTo ?? "#1e3a5f"));
+              const angle = Number(key === "gradientAngle" ? value : (newProps.gradientAngle ?? 135));
+              newProps.bgGradient = `linear-gradient(${angle}deg, ${from} 0%, ${to} 100%)`;
+            }
+            onSectionChange(section.id, newProps);
+          }}
+        />
+      ) : (
+        <InspectorFields
+          fields={definition.inspectorFields}
+          values={props}
+          onChange={(key, value) => onSectionChange(section.id, { ...section.props, [key]: value })}
+        />
+      )}
 
       <button
         className="w-full rounded-2xl border border-rose-400/20 bg-rose-500/8 px-4 py-2.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/14"
@@ -1250,12 +1915,13 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   const skipInitialWorkspaceSyncRef = useRef(true);
   const loadingPageSourcesRef = useRef<Record<string, boolean>>({});
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const pageContentRequestIdsRef = useRef<Record<string, number>>({});
   // Per-page undo/redo stacks (not state — avoids render on every history push)
   const pageHistoriesRef = useRef<Record<string, { past: CanvasPageSource[]; future: CanvasPageSource[] }>>({});
   // Snapshot taken at the start of a drag/resize so we can push it to history on commit
   const preInteractionRef = useRef<Record<string, CanvasPageSource>>({});
   // Copy/paste clipboard
-  const clipboardRef = useRef<FreeElement | null>(null);
+  const clipboardRef = useRef<ClipboardPayload | null>(null);
   // Mirrors pageSources so history callbacks can read current values without stale closures
   const pageSourcesRef = useRef<Record<string, CanvasPageSource>>({});
 
@@ -1271,15 +1937,28 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   const [slugDraft, setSlugDraft] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const [workspaceSyncState, setWorkspaceSyncState] = useState<"saved" | "saving" | "error">("saved");
+  const [pageContentSyncState, setPageContentSyncState] = useState<Record<string, PageContentSyncState>>({});
   const [notice, setNotice] = useState<Notice>(null);
   const [viewportSize, setViewportSize] = useState<ViewportSize>({ width: 1600, height: 900 });
 
   // Page source state
   const [pageSources, setPageSources] = useState<Record<string, CanvasPageSource>>({});
-  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [selectedElementId, _setSelectedElementId] = useState<string | null>(null);
+  const [extraSelectedIds, setExtraSelectedIds] = useState<string[]>([]);
+  // Wrapping setter clears multi-selection on any single-select action
+  function setSelectedElementId(id: string | null) {
+    _setSelectedElementId(id);
+    setExtraSelectedIds([]);
+  }
+  const selectedIds = selectedElementId
+    ? [selectedElementId, ...extraSelectedIds.filter((x) => x !== selectedElementId)]
+    : [];
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [selectedSectionSubTarget, setSelectedSectionSubTarget] =
     useState<SectionSubTarget>(null);
+  const [collapsedLayerSections, setCollapsedLayerSections] = useState<Record<string, boolean>>({});
+  const [layerDrag, setLayerDrag] = useState<LayerDragState>(null);
+  const [layerDropTarget, setLayerDropTarget] = useState<LayerDropTarget>(null);
 
   // Section library
   const [sectionLibraryOpen, setSectionLibraryOpen] = useState(false);
@@ -1303,6 +1982,13 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   const currentSource: CanvasPageSource | null = selectedPageId
     ? pageSources[selectedPageId] ?? null
     : null;
+  const currentPageContentState = selectedPageId
+    ? pageContentSyncState[selectedPageId] ?? "saved"
+    : "saved";
+  const selectedFrameViewport: FrameViewportPreset = selectedPageId
+    ? workspace.frames[selectedPageId]?.viewport ?? "desktop"
+    : "desktop";
+  const selectedFrameRenderWidth = getFrameWidthForViewport(selectedFrameViewport);
 
   const selectedElement = selectedElementId && currentSource
     ? currentSource.elements.find((el) => el.id === selectedElementId) ?? null
@@ -1337,17 +2023,65 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
             return;
           }
 
+          const upgradedSource = toV3Source(page.source);
+          const normalized = ensureSectionSeedElements(upgradedSource, DEFAULT_FRAME_WIDTH);
+          const shouldPersistNormalizedSource =
+            page.source.version !== 3 || normalized.changed;
+
           setPageSources((prev) => ({
             ...prev,
-            [pageId]: toV3Source(page.source),
+            [pageId]: normalized.source,
           }));
+
+          setPageContentSyncState((prev) => ({
+            ...prev,
+            [pageId]: shouldPersistNormalizedSource ? "saving" : "saved",
+          }));
+
+          if (!shouldPersistNormalizedSource) {
+            return;
+          }
+
+          const requestId = (pageContentRequestIdsRef.current[pageId] ?? 0) + 1;
+          pageContentRequestIdsRef.current[pageId] = requestId;
+
+          void fetch(`/api/admin/pages/${pageId}/content`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ source: normalized.source }),
+          })
+            .then((response) => {
+              if (!response.ok) {
+                throw new Error("Could not save normalized page content.");
+              }
+
+              if (pageContentRequestIdsRef.current[pageId] !== requestId) {
+                return;
+              }
+
+              setPageContentSyncState((prev) => ({
+                ...prev,
+                [pageId]: "saved",
+              }));
+            })
+            .catch(() => {
+              if (pageContentRequestIdsRef.current[pageId] !== requestId) {
+                return;
+              }
+
+              setPageContentSyncState((prev) => ({
+                ...prev,
+                [pageId]: "error",
+              }));
+            });
         })
         .catch(() => undefined)
         .finally(() => {
           delete loadingPageSourcesRef.current[pageId];
         });
     });
-  }, [pageSources, pages]);
+  }, [pageSources, pages, workspace.frames]);
 
   // ─── Sync page title/slug draft ──────────────────────────────────────────────
   useEffect(() => {
@@ -1390,25 +2124,26 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
       }
 
       // ── Copy / Paste ─────────────────────────────────────────────────────────
-      if (ctrl && e.key === "c" && selectedElementId && selectedPageId) {
-        const el = pageSourcesRef.current[selectedPageId]?.elements.find((el) => el.id === selectedElementId);
-        if (el) clipboardRef.current = el;
+      if (ctrl && e.key === "c" && selectedPageId) {
+        copySelection();
+        return;
+      }
+      if (ctrl && e.key === "x" && selectedPageId) {
+        cutSelection();
         return;
       }
       if (ctrl && e.key === "v" && selectedPageId) {
-        const template = clipboardRef.current;
-        if (!template) return;
-        const frameW = workspace.frames[selectedPageId]?.width ?? 1440;
-        const newEl: FreeElement = {
-          ...template,
-          id: crypto.randomUUID(),
-          name: template.name + " copy",
-          x: template.x + 20,
-          y: template.y + 20,
-          ...(template.xPct !== undefined ? { xPct: template.xPct + 20 / frameW } : {}),
-        };
-        handleElementCreate(selectedPageId, newEl);
-        setSelectedElementId(newEl.id);
+        pasteClipboard();
+        return;
+      }
+      if (ctrl && e.key === "d" && selectedPageId && selectedElementId) {
+        e.preventDefault();
+        duplicateElement(selectedElementId);
+        return;
+      }
+      if (ctrl && e.key === "a" && selectedPageId) {
+        e.preventDefault();
+        handleSelectAll();
         return;
       }
 
@@ -1420,10 +2155,22 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
         const dy = e.key === "ArrowUp" ? -delta : e.key === "ArrowDown" ? delta : 0;
         const source = pageSourcesRef.current[selectedPageId];
         const el = source?.elements.find((el) => el.id === selectedElementId);
-        if (el) {
-          const frameW = workspace.frames[selectedPageId]?.width ?? 1440;
-          const updates: Partial<FreeElement> = { x: el.x + dx, y: el.y + dy };
-          if (el.sectionId && el.xPct !== undefined) updates.xPct = (el.x + dx) / frameW;
+        if (el && !el.locked) {
+          const viewport = workspace.frames[selectedPageId]?.viewport ?? "desktop";
+          const frameW = getFrameWidthForViewport(viewport);
+          const nextX = (el.responsive?.[viewport]?.x ?? el.x) + dx;
+          const nextY = (el.responsive?.[viewport]?.y ?? el.y) + dy;
+          let updates: Partial<FreeElement> = patchViewportOverride(el, viewport, {
+            x: nextX,
+            y: nextY,
+          });
+          if (el.sectionId && (el.responsive?.[viewport]?.xPct !== undefined || el.xPct !== undefined)) {
+            updates = patchViewportOverride(el, viewport, {
+              x: nextX,
+              y: nextY,
+              xPct: nextX / frameW,
+            });
+          }
           handleElementChange(selectedPageId, selectedElementId, updates);
         }
         return;
@@ -1439,8 +2186,15 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
       if (e.key === "=" || e.key === "+") { e.preventDefault(); zoomBy(1.2); }
       if (e.key === "-") { e.preventDefault(); zoomBy(1 / 1.2); }
       if (e.key === "0") { e.preventDefault(); fitAllPages(); }
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedElementId) {
-        deleteSelectedElement();
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedElementId) {
+          deleteSelectedElement();
+          return;
+        }
+        if (selectedSectionId) {
+          handleSectionDelete(selectedSectionId);
+          return;
+        }
       }
     }
     function up(e: KeyboardEvent) { if (e.code === "Space") setSpacePanning(false); }
@@ -1479,13 +2233,22 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   // ─── Page source save ─────────────────────────────────────────────────────────
   const scheduleSourceSave = useCallback((pageId: string, source: CanvasPageSource) => {
     if (saveTimers.current[pageId]) clearTimeout(saveTimers.current[pageId]);
+    const requestId = (pageContentRequestIdsRef.current[pageId] ?? 0) + 1;
+    pageContentRequestIdsRef.current[pageId] = requestId;
+    setPageContentSyncState((prev) => ({ ...prev, [pageId]: "saving" }));
     saveTimers.current[pageId] = setTimeout(async () => {
       try {
-        await fetch(`/api/admin/pages/${pageId}/content`, {
+        const response = await fetch(`/api/admin/pages/${pageId}/content`, {
           method: "PUT", headers: { "Content-Type": "application/json" },
           credentials: "same-origin", body: JSON.stringify({ source }),
         });
-      } catch { /* ignore */ }
+        if (!response.ok) throw new Error("Could not save page content.");
+        if (pageContentRequestIdsRef.current[pageId] !== requestId) return;
+        setPageContentSyncState((prev) => ({ ...prev, [pageId]: "saved" }));
+      } catch {
+        if (pageContentRequestIdsRef.current[pageId] !== requestId) return;
+        setPageContentSyncState((prev) => ({ ...prev, [pageId]: "error" }));
+      }
     }, 800);
   }, []);
 
@@ -1565,6 +2328,33 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     }
   }
 
+  function handleElementToggleSelect(id: string) {
+    if (id === selectedElementId) {
+      // Deselect primary — promote first extra or clear all
+      if (extraSelectedIds.length > 0) {
+        _setSelectedElementId(extraSelectedIds[0]);
+        setExtraSelectedIds(extraSelectedIds.slice(1));
+      } else {
+        _setSelectedElementId(null);
+        setExtraSelectedIds([]);
+      }
+    } else {
+      setExtraSelectedIds((prev) =>
+        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+      );
+    }
+  }
+
+  function handleSelectAll() {
+    if (!currentSource || !selectedPageId) return;
+    const els = currentSource.elements.filter((el) => !el.locked);
+    if (els.length === 0) return;
+    _setSelectedElementId(els[els.length - 1].id);
+    setExtraSelectedIds(els.slice(0, -1).map((e) => e.id));
+    setSelectedSectionId(null);
+    setSelectedSectionSubTarget(null);
+  }
+
   function handleSectionSelect(sectionId: string | null) {
     setSelectedSectionId(sectionId);
     if (sectionId) {
@@ -1627,11 +2417,451 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
 
   function deleteSelectedElement() {
     if (!selectedPageId || !selectedElementId) return;
+    const source = pageSourcesRef.current[selectedPageId];
+    const element = source?.elements.find((el) => el.id === selectedElementId);
+    if (element?.locked) {
+      setNotice({ kind: "error", message: "Unlock the layer before deleting it." });
+      return;
+    }
     updatePageSource(selectedPageId, (s) => ({
       ...s,
       elements: s.elements.filter((el) => el.id !== selectedElementId),
     }));
     setSelectedElementId(null);
+  }
+
+  function deleteElementById(elementId: string) {
+    if (!selectedPageId) return;
+    const source = pageSourcesRef.current[selectedPageId];
+    const element = source?.elements.find((el) => el.id === elementId);
+    if (element?.locked) {
+      setNotice({ kind: "error", message: "Unlock the layer before deleting it." });
+      return;
+    }
+    updatePageSource(selectedPageId, (s) => ({
+      ...s,
+      elements: s.elements.filter((el) => el.id !== elementId),
+    }));
+    if (selectedElementId === elementId) setSelectedElementId(null);
+  }
+
+  // ─── Multi-select alignment ──────────────────────────────────────────────────
+
+  type AlignDirection = "left" | "center-h" | "right" | "top" | "middle-v" | "bottom";
+
+  function alignSelectedElements(direction: AlignDirection) {
+    if (!selectedPageId || !currentSource || selectedIds.length < 2) return;
+    const fw = selectedFrameRenderWidth;
+    const vp = selectedFrameViewport;
+    const els = currentSource.elements.filter((e) => selectedIds.includes(e.id));
+    const frames = els.map((el) => ({ el, ...resolveElementFrame(el, vp, fw) }));
+    const minX = Math.min(...frames.map((f) => f.x));
+    const maxX = Math.max(...frames.map((f) => f.x + f.width));
+    const minY = Math.min(...frames.map((f) => f.y));
+    const maxY = Math.max(...frames.map((f) => f.y + f.height));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    frames.forEach(({ el, x, y, width, height }) => {
+      let nx = x, ny = y;
+      if (direction === "left")     nx = minX;
+      if (direction === "center-h") nx = cx - width / 2;
+      if (direction === "right")    nx = maxX - width;
+      if (direction === "top")      ny = minY;
+      if (direction === "middle-v") ny = cy - height / 2;
+      if (direction === "bottom")   ny = maxY - height;
+      if (nx === x && ny === y) return;
+      const patch = el.sectionId
+        ? { x: nx, y: ny, xPct: nx / fw }
+        : { x: nx, y: ny };
+      handleElementChange(selectedPageId!, el.id, patchViewportOverride(el, vp, patch));
+    });
+  }
+
+  function distributeSelectedElements(axis: "horizontal" | "vertical") {
+    if (!selectedPageId || !currentSource || selectedIds.length < 3) return;
+    const fw = selectedFrameRenderWidth;
+    const vp = selectedFrameViewport;
+    const els = currentSource.elements.filter((e) => selectedIds.includes(e.id));
+    const frames = els.map((el) => ({ el, ...resolveElementFrame(el, vp, fw) }));
+    if (axis === "horizontal") {
+      frames.sort((a, b) => a.x - b.x);
+      const span = frames[frames.length - 1].x + frames[frames.length - 1].width - frames[0].x;
+      const total = frames.reduce((s, f) => s + f.width, 0);
+      const gap = (span - total) / (frames.length - 1);
+      let cx = frames[0].x;
+      frames.forEach(({ el, width }) => {
+        const patch = el.sectionId ? { x: cx, xPct: cx / fw } : { x: cx };
+        handleElementChange(selectedPageId!, el.id, patchViewportOverride(el, vp, patch));
+        cx += width + gap;
+      });
+    } else {
+      frames.sort((a, b) => a.y - b.y);
+      const span = frames[frames.length - 1].y + frames[frames.length - 1].height - frames[0].y;
+      const total = frames.reduce((s, f) => s + f.height, 0);
+      const gap = (span - total) / (frames.length - 1);
+      let cy = frames[0].y;
+      frames.forEach(({ el, height }) => {
+        handleElementChange(selectedPageId!, el.id, patchViewportOverride(el, vp, { y: cy }));
+        cy += height + gap;
+      });
+    }
+  }
+
+  function duplicateElement(elementId: string) {
+    if (!selectedPageId) return;
+    const source = pageSourcesRef.current[selectedPageId];
+    const template = source?.elements.find((el) => el.id === elementId);
+    if (!template) return;
+    const frameW = getFrameWidthForViewport(workspace.frames[selectedPageId]?.viewport ?? "desktop");
+    const clone: FreeElement = {
+      ...template,
+      id: crypto.randomUUID(),
+      name: `${template.name} copy`,
+      locked: false,
+      x: template.x + 20,
+      y: template.y + 20,
+      ...(template.xPct !== undefined ? { xPct: template.xPct + 20 / frameW } : {}),
+    };
+    handleElementCreate(selectedPageId, clone);
+    setSelectedElementId(clone.id);
+    setSelectedSectionId(null);
+    setSelectedSectionSubTarget(null);
+  }
+
+  function toggleElementLock(elementId: string) {
+    if (!selectedPageId) return;
+    updatePageSource(selectedPageId, (s) => ({
+      ...s,
+      elements: s.elements.map((el) =>
+        el.id === elementId ? { ...el, locked: !el.locked } as FreeElement : el,
+      ),
+    }));
+  }
+
+  function toggleElementVisibility(elementId: string) {
+    if (!selectedPageId) return;
+    const viewport = workspace.frames[selectedPageId]?.viewport ?? "desktop";
+    updatePageSource(selectedPageId, (s) => ({
+      ...s,
+      elements: s.elements.map((el) => {
+        if (el.id !== elementId) return el;
+        const current = el.responsive?.[viewport]?.visible;
+        const fallbackHidden =
+          viewport === "mobile"
+            ? el.mobile?.visible === false
+            : viewport === "desktop"
+            ? el.desktop?.visible === false
+            : false;
+        const isVisible = current !== undefined ? current !== false : !fallbackHidden;
+        return {
+          ...el,
+          ...patchViewportOverride(el, viewport, { visible: !isVisible }),
+        } as FreeElement;
+      }),
+    }));
+  }
+
+  function moveElementLayer(elementId: string, dir: "up" | "down") {
+    if (!selectedPageId) return;
+    updatePageSource(selectedPageId, (s) => {
+      const element = s.elements.find((el) => el.id === elementId);
+      if (!element) return s;
+      const siblings = s.elements
+        .filter((el) => el.sectionId === element.sectionId)
+        .sort((a, b) => a.zIndex - b.zIndex);
+      const idx = siblings.findIndex((el) => el.id === elementId);
+      const swapIdx = dir === "up" ? idx + 1 : idx - 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= siblings.length) return s;
+      const target = siblings[swapIdx];
+
+      return {
+        ...s,
+        elements: s.elements.map((el) => {
+          if (el.id === element.id) return { ...el, zIndex: target.zIndex } as FreeElement;
+          if (el.id === target.id) return { ...el, zIndex: element.zIndex } as FreeElement;
+          return el;
+        }),
+      };
+    });
+  }
+
+  function getLayerDropPlacement(event: React.DragEvent<HTMLElement>): LayerDropPlacement {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return event.clientY < rect.top + rect.height / 2 ? "above" : "below";
+  }
+
+  function readDraggedElementId(event: React.DragEvent<HTMLElement>) {
+    return layerDrag?.elementId || event.dataTransfer.getData("application/x-cms-layer-id");
+  }
+
+  function handleLayerDragStart(
+    event: React.DragEvent<HTMLElement>,
+    elementId: string,
+  ) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-cms-layer-id", elementId);
+    setLayerDrag({ elementId });
+  }
+
+  function handleLayerDragEnd() {
+    setLayerDrag(null);
+    setLayerDropTarget(null);
+  }
+
+  function normalizeElementForScope(
+    element: FreeElement,
+    sectionId: string | undefined,
+  ): FreeElement {
+    const next: FreeElement = { ...element, sectionId };
+    if (sectionId) {
+      return {
+        ...next,
+        xPct: next.xPct ?? next.x / DEFAULT_FRAME_WIDTH,
+        widthPct: next.widthPct ?? next.width / DEFAULT_FRAME_WIDTH,
+      } as FreeElement;
+    }
+
+    const { sectionId: _sectionId, xPct: _xPct, widthPct: _widthPct, ...pageElement } = next;
+    void _sectionId;
+    void _xPct;
+    void _widthPct;
+    return pageElement as FreeElement;
+  }
+
+  function reorderLayerRelativeToElement(
+    draggedId: string,
+    targetId: string,
+    placement: LayerDropPlacement,
+  ) {
+    if (!selectedPageId || draggedId === targetId) return;
+
+    updatePageSource(selectedPageId, (s) => {
+      const dragged = s.elements.find((el) => el.id === draggedId);
+      const target = s.elements.find((el) => el.id === targetId);
+      if (!dragged || !target) return s;
+
+      const targetScope = target.sectionId;
+      const draggedForScope = normalizeElementForScope(dragged, targetScope);
+      const visualOrder = s.elements
+        .filter((el) => el.id !== draggedId && el.sectionId === targetScope)
+        .sort((a, b) => b.zIndex - a.zIndex);
+      const targetIndex = visualOrder.findIndex((el) => el.id === targetId);
+      if (targetIndex < 0) return s;
+
+      visualOrder.splice(
+        placement === "above" ? targetIndex : targetIndex + 1,
+        0,
+        draggedForScope,
+      );
+
+      const zIndexById = new Map<string, number>();
+      visualOrder.forEach((el, index) => {
+        zIndexById.set(el.id, visualOrder.length - index);
+      });
+
+      return {
+        ...s,
+        elements: s.elements.map((el) => {
+          if (el.id === draggedId) {
+            return {
+              ...draggedForScope,
+              zIndex: zIndexById.get(draggedId) ?? dragged.zIndex,
+            } as FreeElement;
+          }
+          const nextZ = zIndexById.get(el.id);
+          return nextZ === undefined ? el : ({ ...el, zIndex: nextZ } as FreeElement);
+        }),
+      };
+    });
+
+    setSelectedElementId(draggedId);
+    setSelectedSectionId(null);
+    setSelectedSectionSubTarget(null);
+  }
+
+  function moveLayerToScope(elementId: string, sectionId: string | undefined) {
+    if (!selectedPageId) return;
+
+    updatePageSource(selectedPageId, (s) => {
+      const dragged = s.elements.find((el) => el.id === elementId);
+      if (!dragged) return s;
+
+      const draggedForScope = normalizeElementForScope(dragged, sectionId);
+      const visualOrder = [
+        draggedForScope,
+        ...s.elements
+          .filter((el) => el.id !== elementId && el.sectionId === sectionId)
+          .sort((a, b) => b.zIndex - a.zIndex),
+      ];
+      const zIndexById = new Map<string, number>();
+      visualOrder.forEach((el, index) => {
+        zIndexById.set(el.id, visualOrder.length - index);
+      });
+
+      return {
+        ...s,
+        elements: s.elements.map((el) => {
+          if (el.id === elementId) {
+            return {
+              ...draggedForScope,
+              zIndex: zIndexById.get(elementId) ?? dragged.zIndex,
+            } as FreeElement;
+          }
+          const nextZ = zIndexById.get(el.id);
+          return nextZ === undefined ? el : ({ ...el, zIndex: nextZ } as FreeElement);
+        }),
+      };
+    });
+
+    setSelectedElementId(elementId);
+    setSelectedSectionId(null);
+    setSelectedSectionSubTarget(null);
+  }
+
+  function handleLayerDropOnElement(
+    event: React.DragEvent<HTMLElement>,
+    targetId: string,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const draggedId = readDraggedElementId(event);
+    if (!draggedId) return;
+    reorderLayerRelativeToElement(draggedId, targetId, getLayerDropPlacement(event));
+    handleLayerDragEnd();
+  }
+
+  function handleLayerDropOnSection(
+    event: React.DragEvent<HTMLElement>,
+    sectionId: string,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const draggedId = readDraggedElementId(event);
+    if (!draggedId) return;
+    moveLayerToScope(draggedId, sectionId);
+    setCollapsedLayerSections((current) => ({ ...current, [sectionId]: false }));
+    handleLayerDragEnd();
+  }
+
+  function handleLayerDropOnPage(event: React.DragEvent<HTMLElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const draggedId = readDraggedElementId(event);
+    if (!draggedId) return;
+    moveLayerToScope(draggedId, undefined);
+    handleLayerDragEnd();
+  }
+
+  function copySelection() {
+    if (!selectedPageId) return;
+    const source = pageSourcesRef.current[selectedPageId];
+    if (!source) return;
+
+    if (selectedElementId) {
+      const element = source.elements.find((el) => el.id === selectedElementId);
+      if (element) clipboardRef.current = { kind: "element", element };
+      return;
+    }
+
+    if (selectedSectionId) {
+      const section = source.sections.find((sec) => sec.id === selectedSectionId);
+      if (!section) return;
+      clipboardRef.current = {
+        kind: "section",
+        section,
+        elements: source.elements.filter((el) => el.sectionId === selectedSectionId),
+      };
+    }
+  }
+
+  function cutSelection() {
+    copySelection();
+    if (selectedElementId) {
+      deleteSelectedElement();
+      return;
+    }
+    if (selectedSectionId) {
+      handleSectionDelete(selectedSectionId);
+    }
+  }
+
+  function pasteClipboard() {
+    if (!selectedPageId) return;
+    const payload = clipboardRef.current;
+    if (!payload) return;
+
+    if (payload.kind === "element") {
+      const template = payload.element;
+      const frameW = workspace.frames[selectedPageId]?.width ?? DEFAULT_FRAME_WIDTH;
+      const newEl: FreeElement = {
+        ...template,
+        id: crypto.randomUUID(),
+        name: `${template.name} copy`,
+        x: template.x + 20,
+        y: template.y + 20,
+        ...(template.xPct !== undefined ? { xPct: template.xPct + 20 / frameW } : {}),
+      };
+      handleElementCreate(selectedPageId, newEl);
+      setSelectedElementId(newEl.id);
+      setSelectedSectionId(null);
+      setSelectedSectionSubTarget(null);
+      return;
+    }
+
+    const newSectionId = crypto.randomUUID();
+    const newSection: PageSectionInstance = {
+      ...payload.section,
+      id: newSectionId,
+      props: { ...payload.section.props },
+    };
+
+    updatePageSource(selectedPageId, (s) => {
+      const insertAfter = selectedSectionId
+        ? s.sections.findIndex((sec) => sec.id === selectedSectionId)
+        : s.sections.findIndex((sec) => sec.id === payload.section.id);
+      const sectionIndex = insertAfter >= 0 ? insertAfter + 1 : s.sections.length;
+      const maxZ = Math.max(0, ...s.elements.map((el) => el.zIndex));
+      const clonedElements = payload.elements.map((el, index) => ({
+        ...el,
+        id: crypto.randomUUID(),
+        sectionId: newSectionId,
+        name: `${el.name} copy`,
+        zIndex: maxZ + index + 1,
+      })) as FreeElement[];
+
+      return {
+        ...s,
+        sections: [
+          ...s.sections.slice(0, sectionIndex),
+          newSection,
+          ...s.sections.slice(sectionIndex),
+        ],
+        elements: [...s.elements, ...clonedElements],
+      };
+    });
+
+    setSelectedSectionId(newSectionId);
+    setSelectedElementId(null);
+    setSelectedSectionSubTarget(null);
+  }
+
+  function toggleSectionVisibility(sectionId: string) {
+    if (!selectedPageId) return;
+    updatePageSource(selectedPageId, (s) => ({
+      ...s,
+      sections: s.sections.map((sec) =>
+        sec.id === sectionId
+          ? { ...sec, props: { ...sec.props, visible: sec.props.visible === false } }
+          : sec,
+      ),
+    }));
+  }
+
+  function toggleLayerSectionCollapsed(sectionId: string) {
+    setCollapsedLayerSections((current) => ({
+      ...current,
+      [sectionId]: !current[sectionId],
+    }));
   }
 
   // ─── Section operations ──────────────────────────────────────────────────────
@@ -1647,11 +2877,19 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
 
   function handleSectionDelete(sectionId: string) {
     if (!selectedPageId) return;
+    const selectedElementInSection = currentSource?.elements.some(
+      (el) => el.id === selectedElementId && el.sectionId === sectionId,
+    );
     updatePageSource(selectedPageId, (s) => ({
       ...s,
+      elements: s.elements.filter((el) => el.sectionId !== sectionId),
       sections: s.sections.filter((sec) => sec.id !== sectionId),
     }));
-    if (selectedSectionId === sectionId) setSelectedSectionId(null);
+    if (selectedElementInSection) setSelectedElementId(null);
+    if (selectedSectionId === sectionId) {
+      setSelectedSectionId(null);
+      setSelectedSectionSubTarget(null);
+    }
   }
 
   function handleSectionMove(sectionId: string, dir: "up" | "down") {
@@ -1681,18 +2919,22 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
         (el) => el.sectionId === sectionId && el.type === "text" && el.name !== "Logo",
       );
       const nextLabel = `Link ${existingDesktopLinks.length + 1}`;
+      const emptyMobileSlot = NAVBAR_LINK_SLOTS.find(({ labelKey }) => {
+        const value = section.props[labelKey];
+        return typeof value !== "string" || value.trim().length === 0;
+      });
+      const nextHref = emptyMobileSlot
+        ? readStringProp(section.props, emptyMobileSlot.hrefKey) || "#"
+        : "#";
       const newLink = createNavbarDesktopLink(
         sectionId,
         frameWidth,
         s.elements,
         nextLabel,
+        nextHref,
       );
       createdLinkId = newLink.id;
 
-      const emptyMobileSlot = NAVBAR_LINK_SLOTS.find(({ labelKey }) => {
-        const value = section.props[labelKey];
-        return typeof value !== "string" || value.trim().length === 0;
-      });
       const nextProps = emptyMobileSlot
         ? {
             ...section.props,
@@ -1752,8 +2994,88 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     }
   }
 
+  function handleSeedHero(sectionId: string, preset: HeroSeedPreset = "split") {
+    if (!selectedPageId) return;
+    let seededElementId: string | null = null;
+
+    updatePageSource(selectedPageId, (s) => {
+      const section = s.sections.find((sec) => sec.id === sectionId);
+      if (!section || section.type !== "hero") return s;
+      const shellProps = buildHeroPresetShellProps(preset, section.props);
+      const nextSections = s.sections.map((sec) =>
+        sec.id === sectionId
+          ? { ...sec, props: { ...sec.props, ...shellProps } }
+          : sec,
+      );
+
+      const seeds = createHeroSeedElements(
+        sectionId,
+        DEFAULT_FRAME_WIDTH,
+        { ...buildHeroSeedConfig(section.props), preset },
+      ).map((el, index) => ({
+        ...el,
+        zIndex: Math.max(0, ...s.elements.map((existing) => existing.zIndex)) + index + 1,
+      }));
+
+      seededElementId = seeds[0]?.id ?? null;
+
+      return {
+        ...s,
+        sections: nextSections,
+        elements: [...s.elements, ...seeds],
+      };
+    });
+
+    if (seededElementId) {
+      setSelectedElementId(seededElementId);
+      setSelectedSectionId(null);
+      setSelectedSectionSubTarget(null);
+    }
+  }
+
+  function handleAddHeroItem(
+    sectionId: string,
+    kind: "text" | "button" | "image" | "shape",
+  ) {
+    if (!selectedPageId) return;
+    let createdElementId: string | null = null;
+
+    updatePageSource(selectedPageId, (s) => {
+      const existingCount = s.elements.filter((el) => el.sectionId === sectionId).length;
+      const newElement = createHeroQuickAddElement(
+        sectionId,
+        DEFAULT_FRAME_WIDTH,
+        kind,
+        existingCount,
+      );
+      createdElementId = newElement.id;
+
+      return {
+        ...s,
+        elements: [
+          ...s.elements,
+          {
+            ...newElement,
+            zIndex: Math.max(0, ...s.elements.map((el) => el.zIndex)) + 1,
+          },
+        ],
+      };
+    });
+
+    if (createdElementId) {
+      setSelectedElementId(createdElementId);
+      setSelectedSectionId(null);
+      setSelectedSectionSubTarget(null);
+    }
+  }
+
   function insertSection(type: SectionTypeId, position: "above" | "below" | "end") {
     if (!selectedPageId) return;
+    if (type === "navbar" && currentSource?.sections.some((existing) => existing.type === "navbar")) {
+      setNotice({ kind: "error", message: "This page already has a navbar. Edit the existing one instead." });
+      setSectionLibraryOpen(false);
+      return;
+    }
     const section = createSectionInstance(type);
     updatePageSource(selectedPageId, (s) => {
       const idx = s.sections.findIndex((sec) => sec.id === selectedSectionId);
@@ -1769,9 +3091,27 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
       // Navbar: auto-seed logo + nav links + CTA as canvas elements
       let nextElements = s.elements;
       if (type === "navbar") {
-        const frameW = workspace.frames[selectedPageId]?.width ?? 1440;
+        const frameW = DEFAULT_FRAME_WIDTH;
         const maxZ   = s.elements.length > 0 ? Math.max(...s.elements.map((e) => e.zIndex)) : 0;
-        const seeds  = createNavbarSeedElements(section.id, frameW).map((el, i) => ({
+        const seeds  = createNavbarSeedElements(
+          section.id,
+          frameW,
+          buildNavbarSeedConfig(section.props),
+        ).map((el, i) => ({
+          ...el,
+          zIndex: maxZ + i + 1,
+        }));
+        nextElements = [...s.elements, ...seeds];
+      }
+
+      if (type === "hero") {
+        const frameW = DEFAULT_FRAME_WIDTH;
+        const maxZ   = s.elements.length > 0 ? Math.max(...s.elements.map((e) => e.zIndex)) : 0;
+        const seeds  = createHeroSeedElements(
+          section.id,
+          frameW,
+          buildHeroSeedConfig(section.props),
+        ).map((el, i) => ({
           ...el,
           zIndex: maxZ + i + 1,
         }));
@@ -1896,6 +3236,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
       setPages((c) => upsertPage(c, summary));
       setSelectedPageId(summary.id);
       setPageSources((prev) => ({ ...prev, [summary.id]: toV3Source(payload.page!.source) }));
+      setPageContentSyncState((prev) => ({ ...prev, [summary.id]: "saved" }));
       setWorkspace((ws) => ({
         ...ws,
         frames: { ...ws.frames, [summary.id]: createFrameAtViewport(ws, viewportSize) },
@@ -1951,6 +3292,11 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
       const remaining = pages.filter((p) => p.id !== selectedPage.id);
       setPages(remaining);
       setWorkspace((ws) => removeFrameFromWorkspace(ws, selectedPage.id));
+      setPageContentSyncState((prev) => {
+        const next = { ...prev };
+        delete next[selectedPage.id];
+        return next;
+      });
       setSelectedPageId(remaining[0]?.id ?? null);
       setSelectedElementId(null);
       setSelectedSectionId(null);
@@ -2214,49 +3560,404 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                       </button>
                     </div>
 
-                    {/* Sections */}
                     {currentSource.sections.map((sec) => {
                       const def = getSectionDefinition(sec.type);
                       const isSel = selectedSectionId === sec.id;
+                      const isCollapsed = collapsedLayerSections[sec.id] ?? false;
+                      const isVisible = sec.props.visible !== false;
+                      const children = currentSource.elements
+                        .filter((el) => el.sectionId === sec.id)
+                        .sort((a, b) => b.zIndex - a.zIndex);
+
                       return (
-                        <button
-                          key={sec.id}
-                          className={cn(
-                            "flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition",
-                            isSel ? "border-[#4d8dff]/40 bg-[#2a3f65]/40 text-white" : "border-white/8 bg-white/3 text-slate-300 hover:border-white/14 hover:bg-white/5",
+                        <div key={sec.id} className="space-y-1">
+                          <div
+                            className={cn(
+                              "group flex w-full items-center gap-2 rounded-xl border px-2 py-2 text-left text-xs transition",
+                              isSel ? "border-[#4d8dff]/55 bg-[#2a3f65]/55 text-white" : "border-white/8 bg-white/3 text-slate-300 hover:border-white/14 hover:bg-white/5",
+                              !isVisible && "opacity-55",
+                              layerDropTarget?.kind === "section" && layerDropTarget.sectionId === sec.id && "ring-1 ring-[#68a1ff]",
+                            )}
+                            onDragOver={(event) => {
+                              if (!readDraggedElementId(event)) return;
+                              event.preventDefault();
+                              event.dataTransfer.dropEffect = "move";
+                              setLayerDropTarget({ kind: "section", sectionId: sec.id });
+                            }}
+                            onDrop={(event) => handleLayerDropOnSection(event, sec.id)}
+                          >
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                toggleLayerSectionCollapsed(sec.id);
+                              }}
+                              title={isCollapsed ? "Expand group" : "Collapse group"}
+                              type="button"
+                            >
+                              <Icon
+                                className={cn("h-3.5 w-3.5 transition-transform", isCollapsed ? "rotate-90" : "rotate-180")}
+                                d={ICONS.chevronUp}
+                              />
+                            </button>
+                            <button
+                              className="min-w-0 flex-1 text-left"
+                              onClick={() => { selectFrame(selectedPage.id); handleSectionSelect(sec.id); }}
+                              type="button"
+                            >
+                              <span className="flex items-center gap-2">
+                                <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" d={ICONS.sections} />
+                                <span className="truncate text-sm font-medium">{def.label}</span>
+                              </span>
+                            </button>
+                            <span className="shrink-0 text-[10px] text-slate-500">{children.length}</span>
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[10px] font-semibold text-slate-400 transition hover:bg-white/8 hover:text-white"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                clipboardRef.current = { kind: "section", section: sec, elements: children };
+                              }}
+                              title="Copy group"
+                              type="button"
+                            >
+                              C
+                            </button>
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                toggleSectionVisibility(sec.id);
+                              }}
+                              title={isVisible ? "Hide group" : "Show group"}
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.eye} />
+                            </button>
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleSectionMove(sec.id, "up");
+                              }}
+                              title="Move group up"
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.chevronUp} />
+                            </button>
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleSectionMove(sec.id, "down");
+                              }}
+                              title="Move group down"
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.chevronDown} />
+                            </button>
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-500/12 hover:text-rose-100"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleSectionDelete(sec.id);
+                              }}
+                              title="Delete group"
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.trash} />
+                            </button>
+                          </div>
+
+                          {!isCollapsed && (
+                            <div
+                              className="ml-4 space-y-1 border-l border-white/8 pl-3"
+                              onDragOver={(event) => {
+                                if (children.length > 0 || !readDraggedElementId(event)) return;
+                                event.preventDefault();
+                                event.dataTransfer.dropEffect = "move";
+                                setLayerDropTarget({ kind: "section", sectionId: sec.id });
+                              }}
+                              onDrop={(event) => {
+                                if (children.length > 0) return;
+                                handleLayerDropOnSection(event, sec.id);
+                              }}
+                            >
+                              {children.length === 0 ? (
+                                <p className="px-3 py-2 text-[11px] text-slate-500">No layers in this group.</p>
+                              ) : (
+                                children.map((el) => {
+                                  const isElementSelected = selectedElementId === el.id;
+                                  const iconD = el.type === "rectangle" ? ICONS.rect : el.type === "text" ? ICONS.text : el.type === "image" ? ICONS.image : ICONS.button;
+                                  const visibleOverride = el.responsive?.[selectedFrameViewport]?.visible;
+                                  const isElementVisible =
+                                    visibleOverride !== undefined
+                                      ? visibleOverride !== false
+                                      : selectedFrameViewport === "mobile" && el.mobile?.visible === false
+                                      ? false
+                                      : selectedFrameViewport === "desktop" && el.desktop?.visible === false
+                                      ? false
+                                      : true;
+                                  const isDropTarget =
+                                    layerDropTarget?.kind === "element" &&
+                                    layerDropTarget.elementId === el.id;
+                                  return (
+                                    <div
+                                      key={el.id}
+                                      draggable
+                                      className={cn(
+                                        "group flex w-full cursor-grab items-center gap-1 rounded-xl border px-2 py-1.5 text-left text-xs transition active:cursor-grabbing",
+                                        isElementSelected ? "border-[#4d8dff]/40 bg-[#2a3f65]/40 text-white" : "border-white/8 bg-white/3 text-slate-300 hover:border-white/14 hover:bg-white/5",
+                                        (!isElementVisible || el.locked) && "opacity-65",
+                                        layerDrag?.elementId === el.id && "opacity-35",
+                                        isDropTarget && layerDropTarget.placement === "above" && "shadow-[inset_0_2px_0_#68a1ff]",
+                                        isDropTarget && layerDropTarget.placement === "below" && "shadow-[inset_0_-2px_0_#68a1ff]",
+                                      )}
+                                      onDragEnd={handleLayerDragEnd}
+                                      onDragOver={(event) => {
+                                        const draggedId = readDraggedElementId(event);
+                                        if (!draggedId || draggedId === el.id) return;
+                                        event.preventDefault();
+                                        event.dataTransfer.dropEffect = "move";
+                                        setLayerDropTarget({
+                                          kind: "element",
+                                          elementId: el.id,
+                                          placement: getLayerDropPlacement(event),
+                                        });
+                                      }}
+                                      onDragStart={(event) => handleLayerDragStart(event, el.id)}
+                                      onDrop={(event) => handleLayerDropOnElement(event, el.id)}
+                                    >
+                                      <button
+                                        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left"
+                                        onClick={() => { selectFrame(selectedPage.id); handleElementSelect(el.id); }}
+                                        type="button"
+                                      >
+                                        <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" d={iconD} />
+                                        <span className="truncate">{el.name}</span>
+                                      </button>
+                                      <button
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          duplicateElement(el.id);
+                                        }}
+                                        title="Duplicate layer"
+                                        type="button"
+                                      >
+                                        <Icon className="h-3.5 w-3.5" d={ICONS.copy} />
+                                      </button>
+                                      <button
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          toggleElementVisibility(el.id);
+                                        }}
+                                        title={isElementVisible ? "Hide layer on this viewport" : "Show layer on this viewport"}
+                                        type="button"
+                                      >
+                                        <Icon className="h-3.5 w-3.5" d={ICONS.eye} />
+                                      </button>
+                                      <button
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          toggleElementLock(el.id);
+                                        }}
+                                        title={el.locked ? "Unlock layer" : "Lock layer"}
+                                        type="button"
+                                      >
+                                        <Icon className="h-3.5 w-3.5" d={el.locked ? ICONS.lock : ICONS.unlock} />
+                                      </button>
+                                      <button
+                                        className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white group-hover:flex"
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          moveElementLayer(el.id, "up");
+                                        }}
+                                        title="Move layer up"
+                                        type="button"
+                                      >
+                                        <Icon className="h-3.5 w-3.5" d={ICONS.chevronUp} />
+                                      </button>
+                                      <button
+                                        className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white group-hover:flex"
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          moveElementLayer(el.id, "down");
+                                        }}
+                                        title="Move layer down"
+                                        type="button"
+                                      >
+                                        <Icon className="h-3.5 w-3.5" d={ICONS.chevronDown} />
+                                      </button>
+                                      <button
+                                        className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-500/12 hover:text-rose-100 group-hover:flex"
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          deleteElementById(el.id);
+                                        }}
+                                        title="Delete layer"
+                                        type="button"
+                                      >
+                                        <Icon className="h-3.5 w-3.5" d={ICONS.trash} />
+                                      </button>
+                                    </div>
+                                  );
+                                })
+                              )}
+                            </div>
                           )}
-                          onClick={() => { selectFrame(selectedPage.id); handleSectionSelect(sec.id); }}
-                          type="button"
-                        >
-                          <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" d={ICONS.sections} />
-                          <span className="truncate">{def.label}</span>
-                          <span className="ml-auto shrink-0 text-[10px] text-slate-500">{def.category}</span>
-                        </button>
+                        </div>
                       );
                     })}
 
-                    {/* Free elements */}
-                    {[...currentSource.elements]
-                      .sort((a, b) => b.zIndex - a.zIndex)
+                    {/* Page-level free elements */}
+                    {(() => {
+                      const pageLevelElements = [...currentSource.elements]
+                        .filter((el) => !el.sectionId)
+                        .sort((a, b) => b.zIndex - a.zIndex);
+
+                      return pageLevelElements;
+                    })()
                       .map((el) => {
                         const isSel = selectedElementId === el.id;
                         const iconD = el.type === "rectangle" ? ICONS.rect : el.type === "text" ? ICONS.text : el.type === "image" ? ICONS.image : ICONS.button;
+                        const visibleOverride = el.responsive?.[selectedFrameViewport]?.visible;
+                        const isElementVisible =
+                          visibleOverride !== undefined
+                            ? visibleOverride !== false
+                            : selectedFrameViewport === "mobile" && el.mobile?.visible === false
+                            ? false
+                            : selectedFrameViewport === "desktop" && el.desktop?.visible === false
+                            ? false
+                            : true;
+                        const isDropTarget =
+                          layerDropTarget?.kind === "element" &&
+                          layerDropTarget.elementId === el.id;
                         return (
-                          <button
+                          <div
                             key={el.id}
+                            draggable
                             className={cn(
-                              "flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition",
+                              "group flex w-full cursor-grab items-center gap-1 rounded-xl border px-2 py-1.5 text-left text-xs transition active:cursor-grabbing",
                               isSel ? "border-[#4d8dff]/40 bg-[#2a3f65]/40 text-white" : "border-white/8 bg-white/3 text-slate-300 hover:border-white/14 hover:bg-white/5",
+                              (!isElementVisible || el.locked) && "opacity-65",
+                              layerDrag?.elementId === el.id && "opacity-35",
+                              isDropTarget && layerDropTarget.placement === "above" && "shadow-[inset_0_2px_0_#68a1ff]",
+                              isDropTarget && layerDropTarget.placement === "below" && "shadow-[inset_0_-2px_0_#68a1ff]",
                             )}
-                            onClick={() => { selectFrame(selectedPage.id); handleElementSelect(el.id); }}
-                            type="button"
+                            onDragEnd={handleLayerDragEnd}
+                            onDragOver={(event) => {
+                              const draggedId = readDraggedElementId(event);
+                              if (!draggedId || draggedId === el.id) return;
+                              event.preventDefault();
+                              event.dataTransfer.dropEffect = "move";
+                              setLayerDropTarget({
+                                kind: "element",
+                                elementId: el.id,
+                                placement: getLayerDropPlacement(event),
+                              });
+                            }}
+                            onDragStart={(event) => handleLayerDragStart(event, el.id)}
+                            onDrop={(event) => handleLayerDropOnElement(event, el.id)}
                           >
-                            <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" d={iconD} />
-                            <span className="truncate">{el.name}</span>
-                            <span className="ml-auto shrink-0 text-[10px] text-slate-500">{elementTypeLabel(el.type)}</span>
-                          </button>
+                            <button
+                              className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left"
+                              onClick={() => { selectFrame(selectedPage.id); handleElementSelect(el.id); }}
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" d={iconD} />
+                              <span className="truncate">{el.name}</span>
+                            </button>
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                duplicateElement(el.id);
+                              }}
+                              title="Duplicate layer"
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.copy} />
+                            </button>
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                toggleElementVisibility(el.id);
+                              }}
+                              title={isElementVisible ? "Hide layer on this viewport" : "Show layer on this viewport"}
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.eye} />
+                            </button>
+                            <button
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                toggleElementLock(el.id);
+                              }}
+                              title={el.locked ? "Unlock layer" : "Lock layer"}
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={el.locked ? ICONS.lock : ICONS.unlock} />
+                            </button>
+                            <button
+                              className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white group-hover:flex"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                moveElementLayer(el.id, "up");
+                              }}
+                              title="Move layer up"
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.chevronUp} />
+                            </button>
+                            <button
+                              className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white group-hover:flex"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                moveElementLayer(el.id, "down");
+                              }}
+                              title="Move layer down"
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.chevronDown} />
+                            </button>
+                            <button
+                              className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-500/12 hover:text-rose-100 group-hover:flex"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                deleteElementById(el.id);
+                              }}
+                              title="Delete layer"
+                              type="button"
+                            >
+                              <Icon className="h-3.5 w-3.5" d={ICONS.trash} />
+                            </button>
+                          </div>
                         );
                       })}
+
+                    {layerDrag && (
+                      <div
+                        className={cn(
+                          "mt-3 rounded-xl border border-dashed px-3 py-2 text-center text-[11px] text-slate-500 transition",
+                          layerDropTarget?.kind === "page"
+                            ? "border-[#68a1ff] bg-[#68a1ff]/8 text-[#9dc1ff]"
+                            : "border-white/10 bg-white/3",
+                        )}
+                        onDragOver={(event) => {
+                          if (!readDraggedElementId(event)) return;
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = "move";
+                          setLayerDropTarget({ kind: "page" });
+                        }}
+                        onDrop={handleLayerDropOnPage}
+                      >
+                        Drop here for page-level layer
+                      </div>
+                    )}
 
                     {currentSource.sections.length === 0 && currentSource.elements.length === 0 && (
                       <p className="pt-4 text-center text-xs text-slate-500">Empty page. Draw a shape or add a section.</p>
@@ -2284,6 +3985,16 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
               <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Workspace</p>
               <p className="mt-1 text-sm font-medium text-slate-900">
                 {workspaceSyncState === "saving" ? "Saving…" : workspaceSyncState === "error" ? "Save failed" : "Saved"}
+              </p>
+            </div>
+            <div className="pointer-events-auto rounded-2xl border border-black/8 bg-white/78 px-4 py-3 shadow-[0_24px_70px_rgba(15,23,42,0.12)] backdrop-blur">
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Page content</p>
+              <p className="mt-1 text-sm font-medium text-slate-900">
+                {currentPageContentState === "saving"
+                  ? "Saving…"
+                  : currentPageContentState === "error"
+                  ? "Save failed"
+                  : "Saved"}
               </p>
             </div>
           </div>
@@ -2423,7 +4134,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                             <CanvasFrame
                               activeTool={effectiveTool}
                               pages={pages}
-                              selectedElementId={selectedPageId === pageId ? selectedElementId : null}
+                              selectedIds={selectedPageId === pageId ? selectedIds : []}
                               selectedSectionId={selectedPageId === pageId ? selectedSectionId : null}
                               source={source}
                               viewport={viewportPreset}
@@ -2438,6 +4149,10 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                               onElementSelect={(id) => {
                                 selectFrame(pageId);
                                 handleElementSelect(id);
+                              }}
+                              onElementToggleSelect={(id) => {
+                                selectFrame(pageId);
+                                handleElementToggleSelect(id);
                               }}
                               onSectionSelect={(id) => {
                                 selectFrame(pageId);
@@ -2607,13 +4322,98 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
+            {/* Multi-select alignment panel */}
+            {selectedIds.length >= 2 && (
+              <div className="mb-4 rounded-2xl border border-white/8 bg-white/3 p-3">
+                <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500">
+                  {selectedIds.length} elements selected
+                </p>
+
+                {/* Horizontal align */}
+                <p className="mb-1 text-[9px] uppercase tracking-widest text-slate-600">Align H</p>
+                <div className="mb-2 grid grid-cols-3 gap-1">
+                  {(["left", "center-h", "right"] as const).map((dir) => (
+                    <button
+                      key={dir}
+                      type="button"
+                      title={dir === "center-h" ? "Center" : dir.charAt(0).toUpperCase() + dir.slice(1)}
+                      className="flex flex-col items-center gap-0.5 rounded-lg bg-white/5 py-2 transition hover:bg-white/10"
+                      onClick={() => alignSelectedElements(dir)}
+                    >
+                      <svg width="18" height="14" viewBox="0 0 18 14" fill="currentColor" className="text-slate-400">
+                        {dir === "left" && (<><rect x="2" y="0" width="1.5" height="14"/><rect x="4.5" y="2" width="11" height="3"/><rect x="4.5" y="7" width="7" height="3"/></>)}
+                        {dir === "center-h" && (<><rect x="8.25" y="0" width="1.5" height="14"/><rect x="3" y="2" width="12" height="3"/><rect x="5" y="7" width="8" height="3"/></>)}
+                        {dir === "right" && (<><rect x="14.5" y="0" width="1.5" height="14"/><rect x="2.5" y="2" width="11" height="3"/><rect x="6.5" y="7" width="7" height="3"/></>)}
+                      </svg>
+                      <span className="text-[9px] text-slate-500">{dir === "center-h" ? "Center" : dir.charAt(0).toUpperCase() + dir.slice(1)}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Vertical align */}
+                <p className="mb-1 text-[9px] uppercase tracking-widest text-slate-600">Align V</p>
+                <div className="mb-2 grid grid-cols-3 gap-1">
+                  {(["top", "middle-v", "bottom"] as const).map((dir) => (
+                    <button
+                      key={dir}
+                      type="button"
+                      title={dir === "middle-v" ? "Middle" : dir.charAt(0).toUpperCase() + dir.slice(1)}
+                      className="flex flex-col items-center gap-0.5 rounded-lg bg-white/5 py-2 transition hover:bg-white/10"
+                      onClick={() => alignSelectedElements(dir)}
+                    >
+                      <svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor" className="text-slate-400">
+                        {dir === "top" && (<><rect x="0" y="2" width="14" height="1.5"/><rect x="2" y="4.5" width="3" height="11"/><rect x="7" y="4.5" width="3" height="7"/></>)}
+                        {dir === "middle-v" && (<><rect x="0" y="8.25" width="14" height="1.5"/><rect x="2" y="3" width="3" height="12"/><rect x="7" y="5" width="3" height="8"/></>)}
+                        {dir === "bottom" && (<><rect x="0" y="14.5" width="14" height="1.5"/><rect x="2" y="2.5" width="3" height="11"/><rect x="7" y="6.5" width="3" height="7"/></>)}
+                      </svg>
+                      <span className="text-[9px] text-slate-500">{dir === "middle-v" ? "Middle" : dir.charAt(0).toUpperCase() + dir.slice(1)}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Distribute — needs 3+ */}
+                {selectedIds.length >= 3 && (
+                  <>
+                    <p className="mb-1 text-[9px] uppercase tracking-widest text-slate-600">Distribute</p>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        className="flex flex-col items-center gap-0.5 rounded-lg bg-white/5 py-2 transition hover:bg-white/10"
+                        onClick={() => distributeSelectedElements("horizontal")}
+                      >
+                        <svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor" className="text-slate-400">
+                          <rect x="0" y="0" width="1.5" height="12"/>
+                          <rect x="16.5" y="0" width="1.5" height="12"/>
+                          <rect x="5" y="2" width="8" height="8"/>
+                        </svg>
+                        <span className="text-[9px] text-slate-500">H spacing</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="flex flex-col items-center gap-0.5 rounded-lg bg-white/5 py-2 transition hover:bg-white/10"
+                        onClick={() => distributeSelectedElements("vertical")}
+                      >
+                        <svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" className="text-slate-400">
+                          <rect x="0" y="0" width="12" height="1.5"/>
+                          <rect x="0" y="16.5" width="12" height="1.5"/>
+                          <rect x="2" y="5" width="8" height="8"/>
+                        </svg>
+                        <span className="text-[9px] text-slate-500">V spacing</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Element inspector */}
             {selectedElement && (
               <ElementInspector
                 element={selectedElement}
                 pages={pages}
                 sections={currentSource?.sections ?? []}
-                frameWidth={workspace.frames[selectedPageId ?? ""]?.width ?? 1440}
+                frameWidth={selectedFrameRenderWidth}
+                viewport={selectedFrameViewport}
                 onElementChange={(updates) =>
                   selectedPageId
                     ? handleElementChange(selectedPageId, selectedElement.id, updates, {})
@@ -2630,11 +4430,14 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                 allSections={currentSource.sections}
                 currentElements={currentSource.elements}
                 selectedSubTarget={selectedSectionSubTarget}
+                activeViewport={selectedFrameViewport}
                 onSectionChange={handleSectionChange}
                 onSectionDelete={handleSectionDelete}
                 onSectionMove={handleSectionMove}
                 onAddNavbarLink={handleAddNavbarLink}
                 onAddNavbarMobileItem={handleAddNavbarMobileItem}
+                onAddHeroItem={handleAddHeroItem}
+                onSeedHero={handleSeedHero}
               />
             )}
 

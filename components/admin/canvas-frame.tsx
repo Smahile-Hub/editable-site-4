@@ -16,9 +16,18 @@ import type {
   TextElement,
 } from "@/lib/pages/types";
 import { createElement } from "@/lib/pages/source";
+import { DEFAULT_FRAME_WIDTH, getFrameWidthForViewport } from "@/lib/editor/constants";
 import type { EditorCanvasTool, FrameViewportPreset } from "@/lib/editor/types";
 import { isDrawTool, drawToolToElementType } from "@/lib/editor/types";
 import type { PageSummary } from "@/lib/pages/types";
+import {
+  patchViewportOverride,
+  resolveElementBox,
+  resolveElementFrame,
+} from "@/lib/pages/element-responsive";
+import { buildElementVisualStyle } from "@/lib/pages/element-visual";
+import { buildKeyframes } from "@/lib/pages/animation-helpers";
+import type { ElementInteraction } from "@/lib/pages/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -53,13 +62,14 @@ interface ResizeState {
 export interface CanvasFrameProps {
   source: CanvasPageSource;
   activeTool: EditorCanvasTool;
-  selectedElementId: string | null;
+  selectedIds: string[];
   selectedSectionId: string | null;
   /** Current viewport preset — controls display width + mobile dimming */
   viewport?: FrameViewportPreset;
   zoom: number;
   pages: PageSummary[];
   onElementSelect: (elementId: string | null) => void;
+  onElementToggleSelect?: (elementId: string) => void;
   onSectionSelect: (sectionId: string | null) => void;
   onElementChange: (elementId: string, updates: Partial<FreeElement>) => void;
   onElementCreate: (element: FreeElement) => void;
@@ -149,11 +159,17 @@ function applyResize(
 // ─── Element renderers ────────────────────────────────────────────────────────
 
 function RectangleRenderer({ el }: { el: RectangleElement }) {
+  const hasImageFill = Boolean(el.backgroundImageUrl?.trim());
+
   return (
     <div
       style={{
         width: "100%", height: "100%",
         background: el.fill,
+        backgroundImage: hasImageFill ? `url("${el.backgroundImageUrl}")` : undefined,
+        backgroundPosition: hasImageFill ? el.backgroundImagePosition ?? "center" : undefined,
+        backgroundRepeat: hasImageFill ? "no-repeat" : undefined,
+        backgroundSize: hasImageFill ? el.backgroundImageFit ?? "cover" : undefined,
         border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
         borderRadius: el.borderRadius,
         opacity: el.opacity,
@@ -211,6 +227,7 @@ function ImageRenderer({ el }: { el: ImageElement }) {
       style={{
         width: "100%", height: "100%",
         objectFit: el.objectFit,
+        objectPosition: el.objectPosition ?? "center",
         borderRadius: el.borderRadius,
         opacity: el.opacity,
         display: "block",
@@ -296,6 +313,9 @@ function SectionWrapper({
   const definition = getSectionDefinition(section.type);
   const props = mergeSectionProps(definition.defaultProps, section.props);
   const label = definition.getLayerTitle(props);
+  if (props.visible === false) {
+    return null;
+  }
 
   return (
     <div
@@ -339,11 +359,12 @@ function SectionWrapper({
 export function CanvasFrame({
   source,
   activeTool,
-  selectedElementId,
+  selectedIds,
   selectedSectionId,
   viewport = "desktop",
   zoom,
   onElementSelect,
+  onElementToggleSelect,
   onSectionSelect,
   onElementChange,
   onElementCreate,
@@ -364,6 +385,27 @@ export function CanvasFrame({
   const resizeStateRef = useRef<ResizeState | null>(null);
   const sectionMetricsRef = useRef<Map<string, { top: number; height: number }>>(new Map());
   const [drawPreview, setDrawPreview] = useState<DrawState | null>(null);
+  const renderWidth = getFrameWidthForViewport(viewport);
+
+  // ── Interaction preview (dispatched from inspector's Preview button) ────────
+  useEffect(() => {
+    function handlePreview(e: Event) {
+      const { elementId, interaction } = (e as CustomEvent<{ elementId: string; interaction: ElementInteraction }>).detail;
+      if (!interaction.effect) return;
+      const el = document.querySelector<HTMLElement>(`[data-element-id="${elementId}"]`);
+      if (!el) return;
+      const kf = buildKeyframes(interaction.effect, interaction.distance ?? 48, interaction.scale ?? 0.85);
+      if (!kf.length) return;
+      el.animate(kf, {
+        duration: (interaction.duration ?? 0.5) * 1000,
+        delay: (interaction.delay ?? 0) * 1000,
+        easing: interaction.easing ?? "ease-out",
+        fill: "forwards",
+      });
+    }
+    window.addEventListener("cms-preview-interaction", handlePreview);
+    return () => window.removeEventListener("cms-preview-interaction", handlePreview);
+  }, []);
 
   // ── Inline text editing ──────────────────────────────────────────────────
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
@@ -381,7 +423,9 @@ export function CanvasFrame({
 
   // Close editing when tool changes
   useEffect(() => {
-    if (activeTool !== "select") setEditingElementId(null);
+    if (activeTool === "select") return;
+    const frame = window.requestAnimationFrame(() => setEditingElementId(null));
+    return () => window.cancelAnimationFrame(frame);
   }, [activeTool]);
 
   // ── Height observer ──────────────────────────────────────────────────────
@@ -431,6 +475,40 @@ export function CanvasFrame({
     return undefined;
   }
 
+  function scopeElementToSection(
+    el: FreeElement,
+    sectionId: string,
+    containerWidth: number,
+  ): FreeElement {
+    const xPct = el.x / containerWidth;
+    const widthPct = el.width / containerWidth;
+    const baseElement = {
+      ...el,
+      sectionId,
+      x: Math.round(xPct * DEFAULT_FRAME_WIDTH),
+      width: Math.round(widthPct * DEFAULT_FRAME_WIDTH),
+      xPct,
+      widthPct,
+    };
+
+    if (viewport === "desktop") {
+      return baseElement;
+    }
+
+    return {
+      ...baseElement,
+      responsive: {
+        ...(baseElement.responsive ?? {}),
+        [viewport]: {
+          xPct,
+          y: el.y,
+          widthPct,
+          height: el.height,
+        },
+      },
+    };
+  }
+
   // ── Draw tool ─────────────────────────────────────────────────────────────
   function handleCanvasPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (!isDrawTool(activeTool)) return;
@@ -458,7 +536,7 @@ export function CanvasFrame({
 
     const rect = drawRect(draw);
     const minSize = 8;
-    const containerWidth = contentRef.current?.clientWidth ?? 1440;
+    const containerWidth = renderWidth;
 
     if (rect.width < minSize && rect.height < minSize) {
       const defaultW = activeTool === "text" ? 200 : activeTool === "button" ? 140 : 160;
@@ -467,7 +545,7 @@ export function CanvasFrame({
       const sectionTop = sectionId ? (sectionMetricsRef.current.get(sectionId)?.top ?? 0) : 0;
       const el = createElement(drawToolToElementType(activeTool), draw.startX, draw.startY - sectionTop, defaultW, defaultH);
       const finalEl = sectionId
-        ? { ...el, sectionId, xPct: el.x / containerWidth, widthPct: el.width / containerWidth }
+        ? scopeElementToSection(el, sectionId, containerWidth)
         : el;
       onElementCreate(finalEl);
       onElementSelect(finalEl.id);
@@ -478,7 +556,7 @@ export function CanvasFrame({
       const sectionTop = sectionId ? (sectionMetricsRef.current.get(sectionId)?.top ?? 0) : 0;
       const el = createElement(drawToolToElementType(activeTool), rect.x, rect.y - sectionTop, rect.width, rect.height);
       const finalEl = sectionId
-        ? { ...el, sectionId, xPct: el.x / containerWidth, widthPct: el.width / containerWidth }
+        ? scopeElementToSection(el, sectionId, containerWidth)
         : el;
       onElementCreate(finalEl);
       onElementSelect(finalEl.id);
@@ -493,16 +571,22 @@ export function CanvasFrame({
     if (activeTool !== "select") return;
     if (editingElementId === elementId) return; // let textarea handle events
     e.stopPropagation();
+    if (e.shiftKey) {
+      onElementToggleSelect?.(elementId);
+      return;
+    }
     onElementSelect(elementId);
-    onElementDragStart?.(elementId);
     const el = source.elements.find((el) => el.id === elementId);
     if (!el) return;
+    if (el.locked) return;
+    onElementDragStart?.(elementId);
+    const frame = resolveElementFrame(el, viewport, renderWidth);
     dragStateRef.current = {
       elementId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startElemX:   el.x,
-      startElemY:   el.y,
+      startElemX:   frame.x,
+      startElemY:   frame.y,
     };
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
   }
@@ -514,10 +598,20 @@ export function CanvasFrame({
     const dy   = (e.clientY - drag.startClientY) / zoom;
     const newX = Math.round(drag.startElemX + dx);
     const el   = source.elements.find((el) => el.id === drag.elementId);
-    const updates: Partial<FreeElement> = { x: newX, y: Math.round(drag.startElemY + dy) };
-    if (el?.sectionId) {
-      const containerWidth = contentRef.current?.clientWidth ?? 1440;
-      updates.xPct = newX / containerWidth;
+    if (!el) return;
+    const newY = Math.round(drag.startElemY + dy);
+    let updates: Partial<FreeElement> = { x: newX, y: newY };
+    if (el.sectionId) {
+      updates = patchViewportOverride(el, viewport, {
+        x: newX,
+        y: newY,
+        xPct: newX / renderWidth,
+      });
+    } else {
+      updates = patchViewportOverride(el, viewport, {
+        x: newX,
+        y: newY,
+      });
     }
     onElementChange(drag.elementId, updates);
   }
@@ -537,15 +631,17 @@ export function CanvasFrame({
     handle: ResizeHandle,
   ) {
     e.stopPropagation();
-    onElementResizeStart?.(elementId);
     const el = source.elements.find((el) => el.id === elementId);
     if (!el) return;
+    if (el.locked) return;
+    onElementResizeStart?.(elementId);
+    const frame = resolveElementFrame(el, viewport, renderWidth);
     resizeStateRef.current = {
       elementId, handle,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startX: el.x, startY: el.y,
-      startWidth: el.width, startHeight: el.height,
+      startX: frame.x, startY: frame.y,
+      startWidth: frame.width, startHeight: frame.height,
     };
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
   }
@@ -557,14 +653,31 @@ export function CanvasFrame({
     const newX    = Math.round(next.x);
     const newWidth = Math.round(next.width);
     const el = source.elements.find((el) => el.id === state.elementId);
-    const updates: Partial<FreeElement> = {
-      x: newX, y: Math.round(next.y),
-      width: newWidth, height: Math.round(next.height),
+    if (!el) return;
+    const newY = Math.round(next.y);
+    const newHeight = Math.round(next.height);
+    let updates: Partial<FreeElement> = {
+      x: newX,
+      y: newY,
+      width: newWidth,
+      height: newHeight,
     };
-    if (el?.sectionId) {
-      const containerWidth = contentRef.current?.clientWidth ?? 1440;
-      updates.xPct     = newX    / containerWidth;
-      updates.widthPct = newWidth / containerWidth;
+    if (el.sectionId) {
+      updates = patchViewportOverride(el, viewport, {
+        x: newX,
+        y: newY,
+        width: newWidth,
+        height: newHeight,
+        xPct: newX / renderWidth,
+        widthPct: newWidth / renderWidth,
+      });
+    } else {
+      updates = patchViewportOverride(el, viewport, {
+        x: newX,
+        y: newY,
+        width: newWidth,
+        height: newHeight,
+      });
     }
     onElementChange(state.elementId, updates);
   }
@@ -586,25 +699,63 @@ export function CanvasFrame({
 
   // ── Element overlay renderer ──────────────────────────────────────────────
   function renderElementNode(el: FreeElement) {
-    const isSelected = selectedElementId === el.id;
+    const isSelected = selectedIds.includes(el.id);
+    const isSingleSelected = isSelected && selectedIds.length === 1;
     const isEditing  = editingElementId   === el.id;
+    const isLocked = el.locked === true;
     const handleSize = Math.max(6, 9 / zoom);
-
-    // Match the real mobile runtime: elements hidden on mobile should not
-    // ghost behind the dropdown/menu in editor mobile preview.
-    const mobileHidden = viewport === "mobile" && el.mobile?.visible === false;
-    const desktopHidden =
-      viewport !== "mobile" && el.desktop?.visible === false;
-
-    if (mobileHidden || desktopHidden) {
+    const box = resolveElementBox(
+      el,
+      viewport,
+      renderWidth,
+    );
+    if (box.hidden) {
       return null;
     }
 
-    const usePct  = !!(el.sectionId && el.xPct !== undefined);
-    const leftVal = usePct ? `${(el.xPct! * 100).toFixed(3)}%` : el.x;
-    const widthVal = usePct
-      ? `${((el.widthPct ?? el.width / (contentRef.current?.clientWidth ?? 1440)) * 100).toFixed(3)}%`
-      : el.width;
+    const override = box.override;
+    const effectiveEl: FreeElement =
+      el.type === "rectangle"
+        ? {
+            ...el,
+            fill: override?.fill ?? el.fill,
+            borderRadius: override?.borderRadius ?? el.borderRadius,
+            borderWidth: override?.borderWidth ?? el.borderWidth,
+            borderColor: override?.borderColor ?? el.borderColor,
+            backgroundImageUrl: override?.backgroundImageUrl ?? el.backgroundImageUrl,
+            backgroundImageFit: override?.backgroundImageFit ?? el.backgroundImageFit,
+            backgroundImagePosition: override?.backgroundImagePosition ?? el.backgroundImagePosition,
+            opacity: box.opacity,
+          }
+        : el.type === "text"
+        ? {
+            ...el,
+            fontSize: override?.fontSize ?? el.fontSize,
+            fontWeight: override?.fontWeight ?? el.fontWeight,
+            color: override?.color ?? el.color,
+            textAlign: override?.textAlign ?? el.textAlign,
+            lineHeight: override?.lineHeight ?? el.lineHeight,
+            opacity: box.opacity,
+          }
+        : el.type === "image"
+        ? {
+            ...el,
+            objectFit: override?.objectFit ?? el.objectFit,
+            objectPosition: override?.objectPosition ?? el.objectPosition,
+            borderRadius: override?.borderRadius ?? el.borderRadius,
+            opacity: box.opacity,
+          }
+        : {
+            ...el,
+            fill: override?.fill ?? el.fill,
+            textColor: override?.textColor ?? el.textColor,
+            borderRadius: override?.borderRadius ?? el.borderRadius,
+            fontSize: override?.fontSize ?? el.fontSize,
+            fontWeight: override?.fontWeight ?? el.fontWeight,
+            borderWidth: override?.borderWidth ?? el.borderWidth,
+            borderColor: override?.borderColor ?? el.borderColor,
+            opacity: box.opacity,
+          };
 
     return (
       <div
@@ -613,18 +764,19 @@ export function CanvasFrame({
         data-element-id={el.id}
         style={{
           position: "absolute",
-          left:   leftVal,
-          top:    el.y,
-          width:  widthVal,
-          height: el.height,
+          left:   box.left,
+          top:    box.top,
+          width:  box.width,
+          height: box.height,
           zIndex: el.zIndex + 10,
           outline: isSelected ? "2px solid #4d8dff" : "1px solid transparent",
           outlineOffset: 1,
           cursor: isEditing ? "text"
+                : isLocked ? "default"
                 : activeTool === "select" ? "move"
                 : "default",
           userSelect: "none",
-          opacity: 1,
+          opacity: box.opacity,
         }}
         onPointerDown={(e) => {
           if (isEditing) return;
@@ -634,7 +786,13 @@ export function CanvasFrame({
         onPointerUp={handleElementPointerUp}
         onClick={(e) => {
           e.stopPropagation();
-          if (activeTool === "select" && !isEditing) onElementSelect(el.id);
+          if (activeTool === "select" && !isEditing) {
+            if (e.shiftKey) {
+              onElementToggleSelect?.(el.id);
+            } else {
+              onElementSelect(el.id);
+            }
+          }
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
@@ -644,44 +802,52 @@ export function CanvasFrame({
         }}
       >
         {/* ── Inline text editor ── */}
-        {isEditing && el.type === "text" ? (
-          <textarea
-            ref={editingRef}
-            defaultValue={(el as TextElement).content}
-            style={{
-              position:   "absolute",
-              inset:      0,
-              width:      "100%",
-              height:     "100%",
-              resize:     "none",
-              background: "transparent",
-              border:     "none",
-              outline:    "none",
-              padding:    0,
-              margin:     0,
-              fontSize:   (el as TextElement).fontSize,
-              fontWeight: ({ normal: 400, medium: 500, semibold: 600, bold: 700 } as Record<string, number>)[(el as TextElement).fontWeight] ?? 400,
-              color:      (el as TextElement).color,
-              textAlign:  (el as TextElement).textAlign,
-              lineHeight: String((el as TextElement).lineHeight),
-              overflow:   "hidden",
-              whiteSpace: "pre-wrap",
-              wordBreak:  "break-word",
-              cursor:     "text",
-              fontFamily: "inherit",
-              zIndex:     1,
-            }}
-            onBlur={(e) => commitTextEdit(el.id, e.currentTarget.value)}
-            onKeyDown={(e) => {
-              e.stopPropagation(); // prevent canvas shortcuts while typing
-              if (e.key === "Escape") {
-                e.currentTarget.blur();
-              }
-            }}
-          />
-        ) : (
-          <ElementRenderer el={el} />
-        )}
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            ...buildElementVisualStyle(el, override),
+          }}
+        >
+          {isEditing && el.type === "text" ? (
+            <textarea
+              ref={editingRef}
+              defaultValue={(el as TextElement).content}
+              style={{
+                position:   "absolute",
+                inset:      0,
+                width:      "100%",
+                height:     "100%",
+                resize:     "none",
+                background: "transparent",
+                border:     "none",
+                outline:    "none",
+                padding:    0,
+                margin:     0,
+                fontSize:   (effectiveEl as TextElement).fontSize,
+                fontWeight: ({ normal: 400, medium: 500, semibold: 600, bold: 700 } as Record<string, number>)[(effectiveEl as TextElement).fontWeight] ?? 400,
+                color:      (effectiveEl as TextElement).color,
+                textAlign:  (effectiveEl as TextElement).textAlign,
+                lineHeight: String((effectiveEl as TextElement).lineHeight),
+                overflow:   "hidden",
+                whiteSpace: "pre-wrap",
+                wordBreak:  "break-word",
+                cursor:     "text",
+                fontFamily: "inherit",
+                zIndex:     1,
+              }}
+              onBlur={(e) => commitTextEdit(el.id, e.currentTarget.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation(); // prevent canvas shortcuts while typing
+                if (e.key === "Escape") {
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+          ) : (
+            <ElementRenderer el={effectiveEl} />
+          )}
+        </div>
 
         {/* ── Hover outline ── */}
         {!isSelected && activeTool === "select" && !isEditing && (
@@ -699,7 +865,7 @@ export function CanvasFrame({
         )}
 
         {/* ── Resize handles ── */}
-        {isSelected && !isEditing &&
+        {isSingleSelected && !isEditing && !isLocked &&
           (Object.entries(HANDLE_POSITIONS) as [ResizeHandle, typeof HANDLE_POSITIONS[ResizeHandle]][]).map(
             ([handle, pos]) => (
               <div
@@ -804,6 +970,33 @@ export function CanvasFrame({
       {[...pageElements]
         .sort((a, b) => a.zIndex - b.zIndex)
         .map((el) => renderElementNode(el))}
+
+      {/* ── Multi-select bounding box ── */}
+      {selectedIds.length >= 2 && (() => {
+        const frames = source.elements
+          .filter((el) => selectedIds.includes(el.id))
+          .map((el) => resolveElementFrame(el, viewport, renderWidth));
+        if (frames.length < 2) return null;
+        const minX = Math.min(...frames.map((f) => f.x));
+        const minY = Math.min(...frames.map((f) => f.y));
+        const maxX = Math.max(...frames.map((f) => f.x + f.width));
+        const maxY = Math.max(...frames.map((f) => f.y + f.height));
+        return (
+          <div
+            style={{
+              position: "absolute",
+              left: minX - 3,
+              top: minY - 3,
+              width: maxX - minX + 6,
+              height: maxY - minY + 6,
+              border: "1.5px dashed #4d8dff",
+              borderRadius: 2,
+              pointerEvents: "none",
+              zIndex: 9999,
+            }}
+          />
+        );
+      })()}
 
       {/* ── Draw preview ── */}
       {drawPreview && (() => {

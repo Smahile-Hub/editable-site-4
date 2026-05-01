@@ -2,11 +2,15 @@ import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-reg
 import type {
   PageDocument,
   FreeElement,
-  MobileOverride,
-  DesktopOverride,
 } from "@/lib/pages/types";
 import { getSourceSections, getSourceElements } from "@/lib/pages/types";
+import { AnimationRunner } from "@/lib/pages/animation-runner";
 import type { FrameViewportPreset } from "@/lib/editor/types";
+import {
+  buildResponsiveCssForElement,
+  resolveElementBox,
+} from "@/lib/pages/element-responsive";
+import { buildElementVisualStyle } from "@/lib/pages/element-visual";
 
 type PageRendererMode = "public" | "admin-frame";
 
@@ -22,82 +26,78 @@ const WEIGHT: Record<string, number> = {
   normal: 400, medium: 500, semibold: 600, bold: 700,
 };
 
-function elementContainerStyle(el: FreeElement): React.CSSProperties {
-  // Section-scoped elements use % positioning so they adapt to the
-  // rendered viewport width automatically (desktop / tablet / mobile).
-  const usePct = !!(el.sectionId && el.xPct !== undefined);
+function elementContainerStyle(
+  el: FreeElement,
+  viewport?: FrameViewportPreset,
+  containerWidth = 1440,
+): React.CSSProperties {
+  const box = resolveElementBox(el, viewport, containerWidth);
   return {
     position: "absolute",
-    left: usePct ? `${(el.xPct! * 100).toFixed(3)}%` : el.x,
-    top: el.y,
-    width: usePct
-      ? `${((el.widthPct ?? 0) * 100).toFixed(3)}%`
-      : el.width,
-    height: el.height,
+    left: box.left,
+    top: box.top,
+    width: box.width,
+    height: box.height,
     zIndex: el.zIndex + 10,
-    opacity: el.opacity,
+    opacity: box.opacity,
+    ...buildElementVisualStyle(el, box.override),
   };
 }
 
-// ─── Mobile CSS generation ────────────────────────────────────────────────────
-
-function buildMobileCss(mobile: MobileOverride, elId: string, usePct: boolean, containerWidth: number): string {
-  const rules: string[] = [];
-
-  if (mobile.visible === false) {
-    rules.push("display:none!important");
-  } else {
-    if (mobile.x !== undefined) {
-      if (usePct) {
-        rules.push(`left:${((mobile.x / containerWidth) * 100).toFixed(3)}%`);
-      } else {
-        rules.push(`left:${mobile.x}px`);
-      }
-    }
-    if (mobile.y !== undefined) rules.push(`top:${mobile.y}px`);
-    if (mobile.width !== undefined) {
-      if (usePct) {
-        rules.push(`width:${((mobile.width / containerWidth) * 100).toFixed(3)}%`);
-      } else {
-        rules.push(`width:${mobile.width}px`);
-      }
-    }
-    if (mobile.height !== undefined) rules.push(`height:${mobile.height}px`);
-  }
-
-  if (!rules.length) return "";
-  return `@media(max-width:767px){[data-el-id="${elId}"]{${rules.join(";")}}}\n`;
-}
-
-function buildDesktopCss(desktop: DesktopOverride, elId: string): string {
-  if (desktop.visible !== false) return "";
-  return `@media(min-width:768px){[data-el-id="${elId}"]{display:none!important}}\n`;
-}
-
-function renderElement(el: FreeElement, allElements?: FreeElement[]) {
+function renderElement(
+  el: FreeElement,
+  viewport?: FrameViewportPreset,
+  containerWidth = 1440,
+  allElements?: FreeElement[],
+) {
   void allElements; // reserved for future use
 
-  // Resolve interaction href
-  const interaction = el.interactions[0];
-  const interactionHref = interaction?.action === "navigate"
-    ? interaction.targetSlug
-      ? `/${interaction.targetSlug === "home" ? "" : interaction.targetSlug}`
-      : undefined
+  // Resolve navigate href from the first click→navigate interaction
+  const navigateIx = el.interactions.find(
+    (ix) => ix.trigger === "click" && ix.action === "navigate",
+  );
+  const interactionHref = navigateIx?.targetSlug
+    ? `/${navigateIx.targetSlug === "home" ? "" : navigateIx.targetSlug}`
     : undefined;
 
-  const containerStyle = elementContainerStyle(el);
-  const elAttr = { "data-el-id": el.id } as const;
+  // Build data-interactions for the animation runner (only on public pages)
+  const animatableIx = el.interactions.filter((ix) => ix.effect);
+  const interactionsAttr =
+    animatableIx.length > 0 ? JSON.stringify(animatableIx) : undefined;
+
+  const box = resolveElementBox(el, viewport, containerWidth);
+  if (box.hidden) {
+    return null;
+  }
+
+  const override = box.override;
+  const containerStyle = elementContainerStyle(el, viewport, containerWidth);
+  const elAttr = {
+    "data-el-id": el.id,
+    ...(interactionsAttr ? { "data-interactions": interactionsAttr } : {}),
+  } as const;
 
   if (el.type === "rectangle") {
+    const bgImageUrl = override?.backgroundImageUrl ?? el.backgroundImageUrl;
+    const bgFit = override?.backgroundImageFit ?? el.backgroundImageFit ?? "cover";
+    const bgPosition = override?.backgroundImagePosition ?? el.backgroundImagePosition ?? "center";
+
     return (
       <div
         key={el.id}
         {...elAttr}
         style={{
           ...containerStyle,
-          background: el.fill,
-          border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
-          borderRadius: el.borderRadius,
+          background: override?.fill ?? el.fill,
+          backgroundImage: bgImageUrl?.trim() ? `url("${bgImageUrl}")` : undefined,
+          backgroundPosition: bgImageUrl?.trim() ? bgPosition : undefined,
+          backgroundRepeat: bgImageUrl?.trim() ? "no-repeat" : undefined,
+          backgroundSize: bgImageUrl?.trim() ? bgFit : undefined,
+          border:
+            (override?.borderWidth ?? el.borderWidth) > 0
+              ? `${override?.borderWidth ?? el.borderWidth}px solid ${override?.borderColor ?? el.borderColor}`
+              : "none",
+          borderRadius: override?.borderRadius ?? el.borderRadius,
           boxSizing: "border-box",
         }}
       />
@@ -105,27 +105,29 @@ function renderElement(el: FreeElement, allElements?: FreeElement[]) {
   }
 
   if (el.type === "text") {
+    const href = interactionHref ?? (el.href && el.href !== "#" ? el.href : undefined);
     const inner = (
       <div
         style={{
           width: "100%",
           height: "100%",
-          fontSize: el.fontSize,
-          fontWeight: WEIGHT[el.fontWeight] ?? 400,
-          color: el.color,
-          textAlign: el.textAlign,
-          lineHeight: el.lineHeight,
+          fontSize: override?.fontSize ?? el.fontSize,
+          fontWeight: WEIGHT[override?.fontWeight ?? el.fontWeight] ?? 400,
+          color: override?.color ?? el.color,
+          textAlign: override?.textAlign ?? el.textAlign,
+          lineHeight: override?.lineHeight ?? el.lineHeight,
           overflow: "hidden",
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
         }}
+        data-el-inner="text"
       >
         {el.content}
       </div>
     );
-    if (interactionHref) {
+    if (href) {
       return (
-        <a key={el.id} {...elAttr} href={interactionHref} style={{ ...containerStyle, textDecoration: "none" }}>
+        <a key={el.id} {...elAttr} href={href} style={{ ...containerStyle, textDecoration: "none" }}>
           {inner}
         </a>
       );
@@ -138,11 +140,13 @@ function renderElement(el: FreeElement, allElements?: FreeElement[]) {
       <img
         alt={el.alt}
         src={el.src}
+        data-el-inner="image"
         style={{
           width: "100%",
           height: "100%",
-          objectFit: el.objectFit,
-          borderRadius: el.borderRadius,
+          objectFit: override?.objectFit ?? el.objectFit,
+          objectPosition: override?.objectPosition ?? el.objectPosition ?? "center",
+          borderRadius: override?.borderRadius ?? el.borderRadius,
           display: "block",
         }}
       />
@@ -178,12 +182,15 @@ function renderElement(el: FreeElement, allElements?: FreeElement[]) {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: el.fill,
-          color: el.textColor,
-          borderRadius: el.borderRadius,
-          fontSize: el.fontSize,
-          fontWeight: WEIGHT[el.fontWeight] ?? 600,
-          border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
+          background: override?.fill ?? el.fill,
+          color: override?.textColor ?? el.textColor,
+          borderRadius: override?.borderRadius ?? el.borderRadius,
+          fontSize: override?.fontSize ?? el.fontSize,
+          fontWeight: WEIGHT[override?.fontWeight ?? el.fontWeight] ?? 600,
+          border:
+            (override?.borderWidth ?? el.borderWidth) > 0
+              ? `${override?.borderWidth ?? el.borderWidth}px solid ${override?.borderColor ?? el.borderColor}`
+              : "none",
           boxSizing: "border-box",
           textDecoration: "none",
           fontFamily: "sans-serif",
@@ -246,18 +253,8 @@ export function PageRenderer({
 
   // Build mobile override CSS once for all elements that need it
   const mobileCssBlock = (() => {
-    const FRAME_W = 1440; // reference desktop width for px→% conversion
-    let css = "";
-    for (const el of elements) {
-      if (!el.mobile) continue;
-      const usePct = !!(el.sectionId && el.xPct !== undefined);
-      css += buildMobileCss(el.mobile, el.id, usePct, FRAME_W);
-    }
-    for (const el of elements) {
-      if (!el.desktop) continue;
-      css += buildDesktopCss(el.desktop, el.id);
-    }
-    return css;
+    const FRAME_W = 1440;
+    return elements.map((el) => buildResponsiveCssForElement(el, FRAME_W)).join("");
   })();
 
   return (
@@ -273,10 +270,14 @@ export function PageRenderer({
           {sections.map((section) => {
             const definition = getSectionDefinition(section.type);
             const props = mergeSectionProps(definition.defaultProps, section.props);
+            if (props.visible === false) {
+              return null;
+            }
             const label = definition.getLayerTitle(props);
             const scoped = [...(sectionedElements.get(section.id) ?? [])].sort(
               (a, b) => a.zIndex - b.zIndex,
             );
+            const elementViewport = mode === "admin-frame" ? viewport : undefined;
 
             return (
               <div
@@ -294,7 +295,7 @@ export function PageRenderer({
                 {scoped.length > 0 && (
                   <div className="pointer-events-none absolute inset-0 overflow-visible">
                     <div className="pointer-events-auto relative">
-                      {scoped.map((el) => renderElement(el))}
+                      {scoped.map((el) => renderElement(el, elementViewport, 1440))}
                     </div>
                   </div>
                 )}
@@ -308,7 +309,7 @@ export function PageRenderer({
               <div className="pointer-events-auto relative" style={{ minHeight: "100%" }}>
                 {[...pageElements]
                   .sort((a, b) => a.zIndex - b.zIndex)
-                  .map((el) => renderElement(el))}
+                  .map((el) => renderElement(el, mode === "admin-frame" ? viewport : undefined, 1440))}
               </div>
             </div>
           )}
@@ -327,6 +328,9 @@ export function PageRenderer({
           .cms-rendered-page { animation: cms-fadein 0.25s ease-out; }
         `}</style>
       )}
+
+      {/* Element animation runner — activates scroll/hover/click/load effects */}
+      {mode === "public" && <AnimationRunner />}
     </main>
   );
 }

@@ -13,6 +13,7 @@ export type SectionFieldType =
   | "text"
   | "textarea"
   | "url"
+  | "imageUpload"
   | "select"
   | "color"
   | "number"
@@ -371,9 +372,18 @@ const sectionDefinitions = {
       { key: "bgType",        label: "Type",                type: "select", options: [
         { label: "Solid",    value: "solid"    },
         { label: "Gradient", value: "gradient" },
+        { label: "Image",    value: "image"    },
       ] },
       { key: "bgColor",       label: "Solid color",         type: "color"  },
       { key: "bgGradient",    label: "Gradient CSS",        type: "text"   },
+      { key: "bgImageUrl",    label: "Image URL",           type: "url"    },
+      { key: "bgImageFit",    label: "Image fit",           type: "select", options: [
+        { label: "Cover",   value: "cover"   },
+        { label: "Contain", value: "contain" },
+      ] },
+      { key: "bgImagePosition", label: "Image position",    type: "text"   },
+      { key: "overlayColor", label: "Overlay color",        type: "color"  },
+      { key: "overlayOpacity", label: "Overlay opacity",    type: "number", min: 0, max: 1, step: 0.05 },
       { key: "minHeight",     label: "Min height (px)",     type: "number", min: 0, max: 1200 },
       { key: "paddingY",      label: "Padding Y (px)",      type: "number", min: 0, max: 240 },
       { key: "paddingX",      label: "Padding X (px)",      type: "number", min: 0, max: 120 },
@@ -475,7 +485,7 @@ const sectionDefinitions = {
     getLayerTitle: (rawProps: HeroProps) =>
       (typeof rawProps.heading === "string" && rawProps.heading.trim())
         ? rawProps.heading
-        : HERO_DEFAULTS.heading,
+        : HERO_DEFAULTS.heading ?? "Hero",
   } satisfies SectionDefinition<HeroProps>,
   logoStrip: {
     id: "logoStrip",
