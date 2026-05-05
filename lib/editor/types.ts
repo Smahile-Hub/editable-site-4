@@ -8,6 +8,7 @@ export type EditorCanvasTool =
   | "select"
   | "hand"
   | "rectangle"
+  | "vector"
   | "text"
   | "image"
   | "button";
@@ -18,7 +19,7 @@ export type EditorDrawTool = Exclude<
 >;
 
 export function isDrawTool(tool: EditorCanvasTool): tool is EditorDrawTool {
-  return tool === "rectangle" || tool === "text" || tool === "image" || tool === "button";
+  return tool === "rectangle" || tool === "vector" || tool === "text" || tool === "image" || tool === "button";
 }
 
 export function drawToolToElementType(tool: EditorDrawTool): FreeElementType {

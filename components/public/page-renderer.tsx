@@ -9,6 +9,7 @@ import type { FrameViewportPreset } from "@/lib/editor/types";
 import {
   buildResponsiveCssForElement,
   resolveElementBox,
+  resolveElementFrame,
 } from "@/lib/pages/element-responsive";
 import { buildElementVisualStyle } from "@/lib/pages/element-visual";
 
@@ -25,6 +26,22 @@ type PageRendererProps = {
 const WEIGHT: Record<string, number> = {
   normal: 400, medium: 500, semibold: 600, bold: 700,
 };
+function fontWeight(value: string) {
+  return WEIGHT[value] ?? (Number(value) || 400);
+}
+
+function buildMaskClipPath(
+  elementFrame: { x: number; y: number; width: number; height: number },
+  maskFrame?: { x: number; y: number; width: number; height: number },
+) {
+  if (!maskFrame) return undefined;
+  const left = Math.max(elementFrame.x, maskFrame.x);
+  const top = Math.max(elementFrame.y, maskFrame.y);
+  const right = Math.min(elementFrame.x + elementFrame.width, maskFrame.x + maskFrame.width);
+  const bottom = Math.min(elementFrame.y + elementFrame.height, maskFrame.y + maskFrame.height);
+  if (right <= left || bottom <= top) return "inset(50%)";
+  return `inset(${top - elementFrame.y}px ${elementFrame.x + elementFrame.width - right}px ${elementFrame.y + elementFrame.height - bottom}px ${left - elementFrame.x}px)`;
+}
 
 function elementContainerStyle(
   el: FreeElement,
@@ -71,7 +88,19 @@ function renderElement(
   }
 
   const override = box.override;
-  const containerStyle = elementContainerStyle(el, viewport, containerWidth);
+  const maskTarget = el.maskElementId
+    ? allElements?.find((candidate) =>
+        candidate.id === el.maskElementId &&
+        candidate.id !== el.id &&
+        candidate.sectionId === el.sectionId)
+    : undefined;
+  const containerStyle = {
+    ...elementContainerStyle(el, viewport, containerWidth),
+    clipPath: buildMaskClipPath(
+      resolveElementFrame(el, viewport, containerWidth),
+      maskTarget ? resolveElementFrame(maskTarget, viewport, containerWidth) : undefined,
+    ),
+  };
   const elAttr = {
     "data-el-id": el.id,
     ...(interactionsAttr ? { "data-interactions": interactionsAttr } : {}),
@@ -89,6 +118,7 @@ function renderElement(
         style={{
           ...containerStyle,
           background: override?.fill ?? el.fill,
+          opacity: (override?.fillOpacity ?? el.fillOpacity ?? 1) * (containerStyle.opacity as number),
           backgroundImage: bgImageUrl?.trim() ? `url("${bgImageUrl}")` : undefined,
           backgroundPosition: bgImageUrl?.trim() ? bgPosition : undefined,
           backgroundRepeat: bgImageUrl?.trim() ? "no-repeat" : undefined,
@@ -112,7 +142,12 @@ function renderElement(
           width: "100%",
           height: "100%",
           fontSize: override?.fontSize ?? el.fontSize,
-          fontWeight: WEIGHT[override?.fontWeight ?? el.fontWeight] ?? 400,
+          fontFamily: override?.fontFamily ?? el.fontFamily ?? "inherit",
+          fontWeight: fontWeight(override?.fontWeight ?? el.fontWeight),
+          fontStyle: override?.fontStyle ?? el.fontStyle ?? "normal",
+          letterSpacing: override?.letterSpacing ?? el.letterSpacing,
+          textDecoration: override?.textDecoration ?? el.textDecoration ?? "none",
+          textTransform: override?.textTransform ?? el.textTransform ?? "none",
           color: override?.color ?? el.color,
           textAlign: override?.textAlign ?? el.textAlign,
           lineHeight: override?.lineHeight ?? el.lineHeight,
@@ -183,21 +218,45 @@ function renderElement(
           alignItems: "center",
           justifyContent: "center",
           background: override?.fill ?? el.fill,
+          opacity: (override?.fillOpacity ?? el.fillOpacity ?? 1) * (containerStyle.opacity as number),
           color: override?.textColor ?? el.textColor,
           borderRadius: override?.borderRadius ?? el.borderRadius,
           fontSize: override?.fontSize ?? el.fontSize,
-          fontWeight: WEIGHT[override?.fontWeight ?? el.fontWeight] ?? 600,
+          fontFamily: override?.fontFamily ?? el.fontFamily ?? "sans-serif",
+          fontWeight: fontWeight(override?.fontWeight ?? el.fontWeight),
+          fontStyle: override?.fontStyle ?? el.fontStyle ?? "normal",
+          letterSpacing: override?.letterSpacing ?? el.letterSpacing,
+          textDecoration: override?.textDecoration ?? el.textDecoration ?? "none",
           border:
             (override?.borderWidth ?? el.borderWidth) > 0
               ? `${override?.borderWidth ?? el.borderWidth}px solid ${override?.borderColor ?? el.borderColor}`
               : "none",
           boxSizing: "border-box",
-          textDecoration: "none",
-          fontFamily: "sans-serif",
         }}
       >
         {el.label}
       </a>
+    );
+  }
+
+  if (el.type === "vector") {
+    const d = el.points
+      .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x * 100} ${point.y * 100}`)
+      .join(" ");
+    return (
+      <div key={el.id} {...elAttr} style={containerStyle}>
+        <svg aria-hidden="true" preserveAspectRatio="none" style={{ display: "block", height: "100%", width: "100%" }} viewBox="0 0 100 100">
+          <path
+            data-el-inner="vector"
+            d={`${d}${el.closed ? " Z" : ""}`}
+            fill={override?.fill ?? el.fill}
+            fillOpacity={override?.fillOpacity ?? el.fillOpacity ?? 1}
+            stroke={(override?.borderWidth ?? el.borderWidth) > 0 ? override?.borderColor ?? el.borderColor : "none"}
+            strokeWidth={override?.borderWidth ?? el.borderWidth}
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+      </div>
     );
   }
 
@@ -279,10 +338,12 @@ export function PageRenderer({
             );
             const elementViewport = mode === "admin-frame" ? viewport : undefined;
 
+            const clipChildren = props.clipChildren !== false;
+
             return (
               <div
                 key={section.id}
-                className="relative"
+                className={clipChildren ? "relative overflow-hidden" : "relative overflow-visible"}
                 data-page-id={page.id}
                 data-section-id={section.id}
                 data-section-label={label}
@@ -293,9 +354,9 @@ export function PageRenderer({
                 })}
                 {/* Elements scoped to this section — positioned relative to section top */}
                 {scoped.length > 0 && (
-                  <div className="pointer-events-none absolute inset-0 overflow-visible">
+                  <div className={clipChildren ? "pointer-events-none absolute inset-0 overflow-hidden" : "pointer-events-none absolute inset-0 overflow-visible"}>
                     <div className="pointer-events-auto relative">
-                      {scoped.map((el) => renderElement(el, elementViewport, 1440))}
+                      {scoped.map((el) => renderElement(el, elementViewport, 1440, elements))}
                     </div>
                   </div>
                 )}
@@ -309,7 +370,7 @@ export function PageRenderer({
               <div className="pointer-events-auto relative" style={{ minHeight: "100%" }}>
                 {[...pageElements]
                   .sort((a, b) => a.zIndex - b.zIndex)
-                  .map((el) => renderElement(el, mode === "admin-frame" ? viewport : undefined, 1440))}
+                  .map((el) => renderElement(el, mode === "admin-frame" ? viewport : undefined, 1440, elements))}
               </div>
             </div>
           )}

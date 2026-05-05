@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -43,6 +44,7 @@ import type {
   PageSummary,
   RectangleElement,
   TextElement,
+  VectorElement,
 } from "@/lib/pages/types";
 import { toV3Source } from "@/lib/pages/types";
 import {
@@ -596,6 +598,7 @@ function createCanvasBackground(camera: EditorWorkspaceDocument["camera"]) {
 function elementTypeLabel(type: string) {
   switch (type) {
     case "rectangle": return "Rectangle";
+    case "vector": return "Vector";
     case "text": return "Text";
     case "image": return "Image";
     case "button": return "Button";
@@ -628,6 +631,7 @@ const ICONS = {
   trash: "M4.5 6.75h15M9.75 3.75h4.5m-7.5 3 1 11.25A1.75 1.75 0 0 0 9.49 20h5.02a1.75 1.75 0 0 0 1.74-1.5l1-11.25",
   logout: "M15.75 8.25 19.5 12l-3.75 3.75M10.5 12h9M10 4H6.75A1.75 1.75 0 0 0 5 5.75v12.5A1.75 1.75 0 0 0 6.75 20H10",
   rect: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6Z",
+  vector: "M5 16.5 8.5 5.5l7.25 2.25L19 18.5l-10.25-3L5 16.5Zm3.5-11 7.25 2.25M8.75 15.5l7-7.75",
   text: "M4 6h16M4 12h10M4 18h7M12 6v12",
   image: "M4 5.75A1.75 1.75 0 0 1 5.75 4h12.5A1.75 1.75 0 0 1 20 5.75v12.5A1.75 1.75 0 0 1 18.25 20H5.75A1.75 1.75 0 0 1 4 18.25V5.75Zm3.5 9.75 2.5-2.75 2.5 2 3.5-4.25 2.5 4.5M8 9a1.25 1.25 0 1 0 0-2.5A1.25 1.25 0 0 0 8 9Z",
   button: "M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Zm5 3h8",
@@ -733,6 +737,307 @@ function SelectRow({
         ))}
       </select>
     </label>
+  );
+}
+
+function isHexColor(value: string) {
+  return /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
+function InspectorGroup({
+  title,
+  action,
+  children,
+}: {
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="border-t border-white/10 py-3 first:border-t-0 first:pt-0">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="text-sm font-semibold text-white">{title}</p>
+        {action}
+      </div>
+      <div className="space-y-2">{children}</div>
+    </div>
+  );
+}
+
+function FillControl({
+  title = "Fill",
+  fill,
+  opacity = 1,
+  imageUrl,
+  imageFit,
+  imagePosition,
+  onChange,
+}: {
+  title?: string;
+  fill: string;
+  opacity?: number;
+  imageUrl?: string;
+  imageFit?: string;
+  imagePosition?: string;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const fillMode =
+    imageUrl?.trim() ? "image" :
+    fill.includes("radial-gradient") ? "radial" :
+    fill.includes("linear-gradient") ? "linear" :
+    "solid";
+  const colorValue = isHexColor(fill) ? fill : "#ffffff";
+
+  return (
+    <InspectorGroup
+      title={title}
+      action={
+        <button
+          type="button"
+          className="text-xl leading-none text-slate-400 hover:text-white"
+          onClick={() => onChange({ fill: fill || "#ffffff", fillOpacity: opacity || 1 })}
+        >
+          +
+        </button>
+      }
+    >
+      <div className="grid grid-cols-[1fr_72px] gap-2">
+        <select
+          className="rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+          value={fillMode}
+          onChange={(e) => {
+            const mode = e.target.value;
+            if (mode === "solid") onChange({ fill: isHexColor(fill) ? fill : "#ffffff", backgroundImageUrl: "" });
+            if (mode === "linear") onChange({ fill: "linear-gradient(135deg, #2563eb 0%, #22c55e 100%)", backgroundImageUrl: "" });
+            if (mode === "radial") onChange({ fill: "radial-gradient(circle at 50% 50%, #ffffff 0%, #2563eb 100%)", backgroundImageUrl: "" });
+            if (mode === "image") onChange({ backgroundImageUrl: imageUrl ?? "", fill: isHexColor(fill) ? fill : "#ffffff" });
+          }}
+        >
+          <option value="solid">Solid</option>
+          <option value="linear">Linear</option>
+          <option value="radial">Radial</option>
+          <option value="image">Image</option>
+        </select>
+        <input
+          className="rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+          max={100}
+          min={0}
+          type="number"
+          value={Math.round(opacity * 100)}
+          onChange={(e) => onChange({ fillOpacity: Number(e.target.value) / 100 })}
+        />
+      </div>
+      {fillMode === "solid" ? (
+        <div className="grid grid-cols-[32px_1fr] gap-2">
+          <input
+            className="h-8 w-8 cursor-pointer rounded border border-white/10"
+            type="color"
+            value={colorValue}
+            onChange={(e) => onChange({ fill: e.target.value })}
+          />
+          <input
+            className="rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
+            value={fill}
+            onChange={(e) => onChange({ fill: e.target.value })}
+          />
+        </div>
+      ) : fillMode === "image" ? (
+        <>
+          <ImageUploadField
+            value={imageUrl ?? ""}
+            onChange={(url) => onChange({ backgroundImageUrl: url })}
+          />
+          <SelectRow
+            label="Fit"
+            value={imageFit ?? "cover"}
+            options={[
+              { label: "Cover", value: "cover" },
+              { label: "Contain", value: "contain" },
+              { label: "Stretch", value: "100% 100%" },
+            ]}
+            onChange={(v) => onChange({ backgroundImageFit: v })}
+          />
+          <input
+            className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+            placeholder="center, 40% 50%, top right"
+            value={imagePosition ?? "center"}
+            onChange={(e) => onChange({ backgroundImagePosition: e.target.value })}
+          />
+        </>
+      ) : (
+        <textarea
+          className="min-h-16 w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+          value={fill}
+          onChange={(e) => onChange({ fill: e.target.value })}
+        />
+      )}
+    </InspectorGroup>
+  );
+}
+
+function TypographyControl({
+  values,
+  onChange,
+}: {
+  values: {
+    fontFamily?: string;
+    fontSize: number;
+    fontWeight: string;
+    fontStyle?: string;
+    textDecoration?: string;
+    textTransform?: string;
+    letterSpacing?: number;
+    lineHeight?: number;
+    paragraphSpacing?: number;
+    textAlign?: string;
+  };
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <InspectorGroup title="Typography">
+      <input
+        list="font-family-suggestions"
+        className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none focus:border-[#68a1ff]"
+        placeholder="Inter, Arial, sans-serif"
+        value={values.fontFamily ?? "Inter, Arial, sans-serif"}
+        onChange={(e) => onChange({ fontFamily: e.target.value })}
+      />
+      <datalist id="font-family-suggestions">
+        <option value="Inter, Arial, sans-serif" />
+        <option value="Arial, Helvetica, sans-serif" />
+        <option value="Helvetica Neue, Arial, sans-serif" />
+        <option value="Georgia, serif" />
+        <option value="Times New Roman, serif" />
+        <option value="system-ui, sans-serif" />
+        <option value="ui-serif, Georgia, serif" />
+        <option value="ui-monospace, SFMono-Regular, Menlo, monospace" />
+      </datalist>
+      <div className="grid grid-cols-2 gap-2">
+        <NumberRow label="Size" min={6} value={values.fontSize} onChange={(v) => onChange({ fontSize: v })} />
+        <SelectRow
+          label="Weight"
+          value={values.fontWeight}
+          options={[
+            { label: "Thin", value: "100" },
+            { label: "Light", value: "300" },
+            { label: "Regular", value: "normal" },
+            { label: "Medium", value: "medium" },
+            { label: "Semi", value: "semibold" },
+            { label: "Bold", value: "bold" },
+            { label: "Black", value: "900" },
+          ]}
+          onChange={(v) => onChange({ fontWeight: v })}
+        />
+      </div>
+      <div className="grid grid-cols-3 gap-1">
+        {[
+          { label: "I", key: "fontStyle", active: values.fontStyle === "italic", value: values.fontStyle === "italic" ? "normal" : "italic" },
+          { label: "U", key: "textDecoration", active: values.textDecoration === "underline", value: values.textDecoration === "underline" ? "none" : "underline" },
+          { label: "TT", key: "textTransform", active: values.textTransform === "uppercase", value: values.textTransform === "uppercase" ? "none" : "uppercase" },
+        ].map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className={cn("rounded-lg px-2 py-1.5 text-xs font-semibold transition", item.active ? "bg-[#68a1ff] text-white" : "bg-white/5 text-slate-300 hover:bg-white/10")}
+            onClick={() => onChange({ [item.key]: item.value })}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <NumberRow label="Line" min={0.8} max={3} step={0.05} value={values.lineHeight ?? 1.4} onChange={(v) => onChange({ lineHeight: v })} />
+        <NumberRow label="Letter" min={-20} max={80} step={0.1} value={values.letterSpacing ?? 0} onChange={(v) => onChange({ letterSpacing: v })} />
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <NumberRow label="Para" min={0} max={120} value={values.paragraphSpacing ?? 0} onChange={(v) => onChange({ paragraphSpacing: v })} />
+        {values.textAlign && (
+          <SelectRow
+            label="Align"
+            value={values.textAlign}
+            options={[
+              { label: "Left", value: "left" },
+              { label: "Center", value: "center" },
+              { label: "Right", value: "right" },
+            ]}
+            onChange={(v) => onChange({ textAlign: v })}
+          />
+        )}
+      </div>
+    </InspectorGroup>
+  );
+}
+
+function EffectsControl({
+  boxShadow,
+  filterBlur,
+  backdropBlur,
+  blendMode,
+  rotation,
+  onChange,
+}: {
+  boxShadow: string;
+  filterBlur: number;
+  backdropBlur: number;
+  blendMode: ElementBlendMode;
+  rotation: number;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <InspectorGroup
+      title="Effects"
+      action={
+        <button
+          type="button"
+          className="text-xl leading-none text-slate-400 hover:text-white"
+          onClick={() => onChange({ boxShadow: boxShadow || "0 18px 60px rgba(15,23,42,0.24)" })}
+        >
+          +
+        </button>
+      }
+    >
+      <NumberRow label="Rotate" min={-180} max={180} value={rotation} onChange={(v) => onChange({ rotation: v })} />
+      <div className="block">
+        <span className="mb-1.5 block text-xs text-slate-400">Shadow</span>
+        <div className="mb-2 flex gap-1">
+          {(
+            [
+              { label: "None", value: "" },
+              { label: "Soft", value: "0 4px 16px rgba(0,0,0,0.12)" },
+              { label: "Medium", value: "0 8px 32px rgba(0,0,0,0.2)" },
+              { label: "Strong", value: "0 24px 80px rgba(15,23,42,0.3)" },
+            ] as const
+          ).map(({ label, value }) => (
+            <button
+              key={label}
+              type="button"
+              className={`flex-1 rounded-lg py-1 text-[10px] transition ${
+                boxShadow === value
+                  ? "bg-[#68a1ff] text-white"
+                  : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+              }`}
+              onClick={() => onChange({ boxShadow: value })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <input
+          className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-[#68a1ff]"
+          placeholder="custom: e.g. 0 8px 32px rgba(0,0,0,0.2)"
+          value={boxShadow}
+          onChange={(e) => onChange({ boxShadow: e.target.value })}
+        />
+      </div>
+      <NumberRow label="Layer blur" min={0} max={80} step={0.5} value={filterBlur} onChange={(v) => onChange({ filterBlur: v })} />
+      <NumberRow label="Backdrop blur" min={0} max={80} step={0.5} value={backdropBlur} onChange={(v) => onChange({ backdropBlur: v })} />
+      <SelectRow
+        label="Blend"
+        value={blendMode}
+        options={BLEND_MODE_OPTIONS}
+        onChange={(v) => onChange({ mixBlendMode: v as ElementBlendMode })}
+      />
+    </InspectorGroup>
   );
 }
 
@@ -957,6 +1262,7 @@ function InteractionCard({
 
 function ElementInspector({
   element,
+  elements,
   pages,
   sections,
   frameWidth,
@@ -965,6 +1271,7 @@ function ElementInspector({
   onElementDelete,
 }: {
   element: FreeElement;
+  elements: FreeElement[];
   pages: PageSummary[];
   sections: PageSectionInstance[];
   /** Pixel width of the current frame — used to convert % ↔ px for section-scoped elements. */
@@ -1018,6 +1325,11 @@ function ElementInspector({
   const scopedSection = element.sectionId
     ? sections.find((s) => s.id === element.sectionId)
     : null;
+  const maskCandidates = elements.filter(
+    (candidate) =>
+      candidate.id !== element.id &&
+      candidate.sectionId === element.sectionId,
+  );
 
   return (
     <div className="space-y-4">
@@ -1063,6 +1375,32 @@ function ElementInspector({
           {currentVisibility === "hidden" ? "Show layer" : "Hide layer"}
         </button>
       </div>
+
+      <InspectorGroup title="Mask">
+        {maskCandidates.length > 0 ? (
+          <>
+            <SelectRow
+              label="Clip to"
+              value={element.maskElementId ?? ""}
+              options={[
+                { label: "None", value: "" },
+                ...maskCandidates.map((candidate) => ({
+                  label: candidate.name || elementTypeLabel(candidate.type),
+                  value: candidate.id,
+                })),
+              ]}
+              onChange={(v) => change({ maskElementId: v || undefined })}
+            />
+            <p className="text-[11px] leading-5 text-slate-500">
+              Clips this layer to the selected layer bounds, so text, images, and shapes cannot visually spill outside the chosen mask.
+            </p>
+          </>
+        ) : (
+          <p className="text-[11px] leading-5 text-slate-500">
+            Add another layer in this group to use it as a mask target.
+          </p>
+        )}
+      </InspectorGroup>
 
       {/* Geometry */}
       <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
@@ -1199,55 +1537,40 @@ function ElementInspector({
               onChange={(e) => changeViewport({ customClipPath: e.target.value })}
             />
           </div>
-          <NumberRow label="Rotate" min={-180} max={180} value={currentRotation} onChange={(v) => changeViewport({ rotation: v })} />
-          <div className="block">
-            <span className="mb-1.5 block text-xs text-slate-400">Shadow</span>
-            <div className="mb-2 flex gap-1">
-              {(
-                [
-                  { label: "None",   value: "" },
-                  { label: "Soft",   value: "0 4px 16px rgba(0,0,0,0.12)" },
-                  { label: "Medium", value: "0 8px 32px rgba(0,0,0,0.2)" },
-                  { label: "Strong", value: "0 24px 80px rgba(15,23,42,0.3)" },
-                ] as const
-              ).map(({ label, value }) => (
-                <button
-                  key={label}
-                  type="button"
-                  className={`flex-1 rounded-lg py-1 text-[10px] transition ${
-                    currentBoxShadow === value
-                      ? "bg-[#68a1ff] text-white"
-                      : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
-                  }`}
-                  onClick={() => changeViewport({ boxShadow: value })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <input
-              className="w-full rounded-xl border border-white/10 bg-[#181a1d] px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-[#68a1ff]"
-              placeholder="custom: e.g. 0 8px 32px rgba(0,0,0,0.2)"
-              value={currentBoxShadow}
-              onChange={(e) => changeViewport({ boxShadow: e.target.value })}
-            />
-          </div>
-          <NumberRow label="Blur" min={0} max={40} step={0.5} value={currentFilterBlur} onChange={(v) => changeViewport({ filterBlur: v })} />
-          <NumberRow label="Backdrop blur" min={0} max={40} step={0.5} value={currentBackdropBlur} onChange={(v) => changeViewport({ backdropBlur: v })} />
-          <SelectRow
-            label="Blend"
-            value={currentBlendMode}
-            options={BLEND_MODE_OPTIONS}
-            onChange={(v) => changeViewport({ mixBlendMode: v as ElementBlendMode })}
+          <EffectsControl
+            backdropBlur={currentBackdropBlur}
+            blendMode={currentBlendMode}
+            boxShadow={currentBoxShadow}
+            filterBlur={currentFilterBlur}
+            rotation={currentRotation}
+            onChange={(patch) => changeViewport(patch)}
           />
           {element.type === "rectangle" && (
             <>
-              <ColorRow label="Fill" value={viewportOverride?.fill ?? (element as RectangleElement).fill} onChange={(v) => changeViewport({ fill: v })} />
+              <FillControl
+                fill={viewportOverride?.fill ?? (element as RectangleElement).fill}
+                imageFit={viewportOverride?.backgroundImageFit ?? (element as RectangleElement).backgroundImageFit ?? "cover"}
+                imagePosition={viewportOverride?.backgroundImagePosition ?? (element as RectangleElement).backgroundImagePosition ?? "center"}
+                imageUrl={viewportOverride?.backgroundImageUrl ?? (element as RectangleElement).backgroundImageUrl ?? ""}
+                opacity={viewportOverride?.fillOpacity ?? (element as RectangleElement).fillOpacity ?? 1}
+                onChange={(patch) => changeViewport(patch)}
+              />
               <NumberRow label="Radius" value={viewportOverride?.borderRadius ?? (element as RectangleElement).borderRadius} onChange={(v) => changeViewport({ borderRadius: v })} />
-              <NumberRow label="Border width" value={viewportOverride?.borderWidth ?? (element as RectangleElement).borderWidth} onChange={(v) => changeViewport({ borderWidth: v })} />
-              {(viewportOverride?.borderWidth ?? (element as RectangleElement).borderWidth) > 0 && (
-                <ColorRow label="Border color" value={viewportOverride?.borderColor ?? (element as RectangleElement).borderColor} onChange={(v) => changeViewport({ borderColor: v })} />
-              )}
+              <InspectorGroup
+                title="Stroke"
+                action={
+                  <button
+                    type="button"
+                    className="text-xl leading-none text-slate-400 hover:text-white"
+                    onClick={() => changeViewport({ borderWidth: Math.max(1, viewportOverride?.borderWidth ?? (element as RectangleElement).borderWidth), borderColor: viewportOverride?.borderColor ?? ((element as RectangleElement).borderColor || "#000000") })}
+                  >
+                    +
+                  </button>
+                }
+              >
+                <NumberRow label="Weight" value={viewportOverride?.borderWidth ?? (element as RectangleElement).borderWidth} onChange={(v) => changeViewport({ borderWidth: v })} />
+                <ColorRow label="Color" value={viewportOverride?.borderColor ?? (element as RectangleElement).borderColor} onChange={(v) => changeViewport({ borderColor: v })} />
+              </InspectorGroup>
               <div className="block pt-2">
                 <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">Image fill</span>
                 <ImageUploadField
@@ -1287,15 +1610,21 @@ function ElementInspector({
                 />
               </label>
               <ColorRow label="Color" value={viewportOverride?.color ?? (element as TextElement).color} onChange={(v) => changeViewport({ color: v })} />
-              <NumberRow label="Font size" min={6} value={viewportOverride?.fontSize ?? (element as TextElement).fontSize} onChange={(v) => changeViewport({ fontSize: v })} />
-              <SelectRow label="Weight" value={viewportOverride?.fontWeight ?? (element as TextElement).fontWeight} options={[
-                { label: "Normal", value: "normal" }, { label: "Medium", value: "medium" },
-                { label: "Semibold", value: "semibold" }, { label: "Bold", value: "bold" },
-              ]} onChange={(v) => changeViewport({ fontWeight: v })} />
-              <SelectRow label="Align" value={viewportOverride?.textAlign ?? (element as TextElement).textAlign} options={[
-                { label: "Left", value: "left" }, { label: "Center", value: "center" }, { label: "Right", value: "right" },
-              ]} onChange={(v) => changeViewport({ textAlign: v as "left" | "center" | "right" })} />
-              <NumberRow label="Line height" min={0.8} max={3} step={0.05} value={viewportOverride?.lineHeight ?? (element as TextElement).lineHeight} onChange={(v) => changeViewport({ lineHeight: v })} />
+              <TypographyControl
+                values={{
+                  fontFamily: viewportOverride?.fontFamily ?? (element as TextElement).fontFamily,
+                  fontSize: viewportOverride?.fontSize ?? (element as TextElement).fontSize,
+                  fontWeight: viewportOverride?.fontWeight ?? (element as TextElement).fontWeight,
+                  fontStyle: viewportOverride?.fontStyle ?? (element as TextElement).fontStyle,
+                  textDecoration: viewportOverride?.textDecoration ?? (element as TextElement).textDecoration,
+                  textTransform: viewportOverride?.textTransform ?? (element as TextElement).textTransform,
+                  letterSpacing: viewportOverride?.letterSpacing ?? (element as TextElement).letterSpacing,
+                  lineHeight: viewportOverride?.lineHeight ?? (element as TextElement).lineHeight,
+                  paragraphSpacing: viewportOverride?.paragraphSpacing ?? (element as TextElement).paragraphSpacing,
+                  textAlign: viewportOverride?.textAlign ?? (element as TextElement).textAlign,
+                }}
+                onChange={(patch) => changeViewport(patch)}
+              />
               <label className="block">
                 <span className="mb-1 block text-xs text-slate-400">Fallback href</span>
                 <input
@@ -1339,6 +1668,42 @@ function ElementInspector({
               <NumberRow label="Radius" value={viewportOverride?.borderRadius ?? (element as ImageElement).borderRadius} onChange={(v) => changeViewport({ borderRadius: v })} />
             </>
           )}
+          {element.type === "vector" && (
+            <>
+              <FillControl
+                fill={viewportOverride?.fill ?? (element as VectorElement).fill}
+                opacity={viewportOverride?.fillOpacity ?? (element as VectorElement).fillOpacity ?? 1}
+                onChange={(patch) => changeViewport(patch)}
+              />
+              <InspectorGroup
+                title="Stroke"
+                action={
+                  <button
+                    type="button"
+                    className="text-xl leading-none text-slate-400 hover:text-white"
+                    onClick={() => changeViewport({ borderWidth: Math.max(1, viewportOverride?.borderWidth ?? (element as VectorElement).borderWidth), borderColor: viewportOverride?.borderColor ?? ((element as VectorElement).borderColor || "#000000") })}
+                  >
+                    +
+                  </button>
+                }
+              >
+                <NumberRow label="Weight" value={viewportOverride?.borderWidth ?? (element as VectorElement).borderWidth} onChange={(v) => changeViewport({ borderWidth: v })} />
+                <ColorRow label="Color" value={viewportOverride?.borderColor ?? (element as VectorElement).borderColor} onChange={(v) => changeViewport({ borderColor: v })} />
+              </InspectorGroup>
+              <SelectRow
+                label="Path"
+                value={(element as VectorElement).closed ? "closed" : "open"}
+                options={[
+                  { label: "Closed shape", value: "closed" },
+                  { label: "Open path", value: "open" },
+                ]}
+                onChange={(v) => change({ closed: v === "closed" } as Partial<VectorElement>)}
+              />
+              <p className="text-[11px] leading-5 text-slate-500">
+                Drawn vector with {(element as VectorElement).points.length} points. Resize the box, then tune fill, stroke, effects, masks, and blend just like any other layer.
+              </p>
+            </>
+          )}
           {element.type === "button" && (
             <>
               <label className="block">
@@ -1349,18 +1714,40 @@ function ElementInspector({
                   onChange={(e) => change({ label: e.target.value } as Partial<ButtonElement>)}
                 />
               </label>
-              <ColorRow label="Fill" value={viewportOverride?.fill ?? (element as ButtonElement).fill} onChange={(v) => changeViewport({ fill: v })} />
+              <FillControl
+                fill={viewportOverride?.fill ?? (element as ButtonElement).fill}
+                opacity={viewportOverride?.fillOpacity ?? (element as ButtonElement).fillOpacity ?? 1}
+                onChange={(patch) => changeViewport(patch)}
+              />
               <ColorRow label="Text color" value={viewportOverride?.textColor ?? (element as ButtonElement).textColor} onChange={(v) => changeViewport({ textColor: v })} />
               <NumberRow label="Radius" value={viewportOverride?.borderRadius ?? (element as ButtonElement).borderRadius} onChange={(v) => changeViewport({ borderRadius: v })} />
-              <NumberRow label="Font size" min={8} value={viewportOverride?.fontSize ?? (element as ButtonElement).fontSize} onChange={(v) => changeViewport({ fontSize: v })} />
-              <SelectRow label="Weight" value={viewportOverride?.fontWeight ?? (element as ButtonElement).fontWeight} options={[
-                { label: "Normal", value: "normal" }, { label: "Medium", value: "medium" },
-                { label: "Semibold", value: "semibold" }, { label: "Bold", value: "bold" },
-              ]} onChange={(v) => changeViewport({ fontWeight: v })} />
-              <NumberRow label="Border width" value={viewportOverride?.borderWidth ?? (element as ButtonElement).borderWidth} onChange={(v) => changeViewport({ borderWidth: v })} />
-              {(viewportOverride?.borderWidth ?? (element as ButtonElement).borderWidth) > 0 && (
+              <TypographyControl
+                values={{
+                  fontFamily: viewportOverride?.fontFamily ?? (element as ButtonElement).fontFamily,
+                  fontSize: viewportOverride?.fontSize ?? (element as ButtonElement).fontSize,
+                  fontWeight: viewportOverride?.fontWeight ?? (element as ButtonElement).fontWeight,
+                  fontStyle: viewportOverride?.fontStyle ?? (element as ButtonElement).fontStyle,
+                  textDecoration: viewportOverride?.textDecoration ?? (element as ButtonElement).textDecoration,
+                  letterSpacing: viewportOverride?.letterSpacing ?? (element as ButtonElement).letterSpacing,
+                  lineHeight: 1,
+                }}
+                onChange={(patch) => changeViewport(patch)}
+              />
+              <InspectorGroup
+                title="Stroke"
+                action={
+                  <button
+                    type="button"
+                    className="text-xl leading-none text-slate-400 hover:text-white"
+                    onClick={() => changeViewport({ borderWidth: Math.max(1, viewportOverride?.borderWidth ?? (element as ButtonElement).borderWidth), borderColor: viewportOverride?.borderColor ?? ((element as ButtonElement).borderColor || "#000000") })}
+                  >
+                    +
+                  </button>
+                }
+              >
+                <NumberRow label="Weight" value={viewportOverride?.borderWidth ?? (element as ButtonElement).borderWidth} onChange={(v) => changeViewport({ borderWidth: v })} />
                 <ColorRow label="Border color" value={viewportOverride?.borderColor ?? (element as ButtonElement).borderColor} onChange={(v) => changeViewport({ borderColor: v })} />
-              )}
+              </InspectorGroup>
               <label className="block">
                 <span className="mb-1 block text-xs text-slate-400">Fallback href</span>
                 <input
@@ -1497,6 +1884,7 @@ function SectionInspector({
     image: heroElements.filter((el) => el.type === "image").length,
     shape: heroElements.filter((el) => el.type === "rectangle").length,
   };
+  const clipChildren = props.clipChildren !== false;
   const selectedLinkSlot =
     selectedSubTarget?.kind === "link" && selectedSubTarget.index !== undefined
       ? NAVBAR_LINK_SLOTS[selectedSubTarget.index] ?? null
@@ -1632,6 +2020,24 @@ function SectionInspector({
       <div className="rounded-2xl border border-white/8 bg-white/3 p-3">
         <p className="mb-1 text-xs uppercase tracking-[0.18em] text-slate-500">Section</p>
         <p className="text-sm font-semibold text-white">{definition.label}</p>
+        <button
+          className={cn(
+            "mt-3 flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold transition",
+            clipChildren
+              ? "border-[#4d8dff]/35 bg-[#4d8dff]/12 text-white"
+              : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/8",
+          )}
+          onClick={() =>
+            onSectionChange(section.id, {
+              ...section.props,
+              clipChildren: !clipChildren ? true : false,
+            })
+          }
+          type="button"
+        >
+          <span>Clip children</span>
+          <span>{clipChildren ? "On" : "Off"}</span>
+        </button>
         <div className="mt-3 flex gap-2">
           <button
             className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/8 disabled:opacity-30"
@@ -2180,6 +2586,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
       if (e.key === "v" || e.key === "V") setActiveTool("select");
       if (e.key === "h" || e.key === "H") setActiveTool("hand");
       if (e.key === "r" || e.key === "R") setActiveTool("rectangle");
+      if (e.key === "p" || e.key === "P") setActiveTool("vector");
       if (e.key === "t" || e.key === "T") setActiveTool("text");
       if (e.key === "i" || e.key === "I") setActiveTool("image");
       if (e.key === "b" || e.key === "B") setActiveTool("button");
@@ -2857,6 +3264,24 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     }));
   }
 
+  function toggleSectionClipChildren(sectionId: string) {
+    if (!selectedPageId) return;
+    updatePageSource(selectedPageId, (s) => ({
+      ...s,
+      sections: s.sections.map((sec) =>
+        sec.id === sectionId
+          ? {
+              ...sec,
+              props: {
+                ...sec.props,
+                clipChildren: sec.props.clipChildren === false,
+              },
+            }
+          : sec,
+      ),
+    }));
+  }
+
   function toggleLayerSectionCollapsed(sectionId: string) {
     setCollapsedLayerSections((current) => ({
       ...current,
@@ -3321,6 +3746,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     { id: "select", label: "Select", icon: ICONS.cursor, key: "V" },
     { id: "hand", label: "Hand", icon: ICONS.hand, key: "H" },
     { id: "rectangle", label: "Rectangle", icon: ICONS.rect, key: "R" },
+    { id: "vector", label: "Vector", icon: ICONS.vector, key: "P" },
     { id: "text", label: "Text", icon: ICONS.text, key: "T" },
     { id: "image", label: "Image", icon: ICONS.image, key: "I" },
     { id: "button", label: "Button", icon: ICONS.button, key: "B" },
@@ -3565,6 +3991,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                       const isSel = selectedSectionId === sec.id;
                       const isCollapsed = collapsedLayerSections[sec.id] ?? false;
                       const isVisible = sec.props.visible !== false;
+                      const isClipping = sec.props.clipChildren !== false;
                       const children = currentSource.elements
                         .filter((el) => el.sectionId === sec.id)
                         .sort((a, b) => b.zIndex - a.zIndex);
@@ -3632,6 +4059,20 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                               type="button"
                             >
                               <Icon className="h-3.5 w-3.5" d={ICONS.eye} />
+                            </button>
+                            <button
+                              className={cn(
+                                "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[10px] font-semibold transition hover:bg-white/8 hover:text-white",
+                                isClipping ? "text-[#8db6ff]" : "text-slate-500",
+                              )}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                toggleSectionClipChildren(sec.id);
+                              }}
+                              title={isClipping ? "Clip children: on" : "Clip children: off"}
+                              type="button"
+                            >
+                              M
                             </button>
                             <button
                               className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/8 hover:text-white"
@@ -4410,6 +4851,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
             {selectedElement && (
               <ElementInspector
                 element={selectedElement}
+                elements={currentSource?.elements ?? []}
                 pages={pages}
                 sections={currentSource?.sections ?? []}
                 frameWidth={selectedFrameRenderWidth}

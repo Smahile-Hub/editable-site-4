@@ -10,6 +10,7 @@ import type {
   RectangleElement,
   SectionTypeId,
   TextElement,
+  VectorElement,
 } from "./types";
 
 function createId() {
@@ -76,6 +77,7 @@ export function createRectangleElement(
     ...(baseElement("rectangle", x, y, width, height) as unknown as Omit<RectangleElement, "type">),
     type: "rectangle",
     fill: "#e2e8f0",
+    fillOpacity: 1,
     borderColor: "#94a3b8",
     borderWidth: 0,
     borderRadius: 8,
@@ -96,8 +98,14 @@ export function createTextElement(
     type: "text",
     name: "Text",
     content: "Type something",
+    fontFamily: "Inter, Arial, sans-serif",
     fontSize: 16,
     fontWeight: "normal",
+    fontStyle: "normal",
+    textDecoration: "none",
+    textTransform: "none",
+    letterSpacing: 0,
+    paragraphSpacing: 0,
     color: "#0f172a",
     textAlign: "left",
     lineHeight: 1.5,
@@ -134,10 +142,15 @@ export function createButtonElement(
     name: "Button",
     label: "Click me",
     fill: "#1d4ed8",
+    fillOpacity: 1,
     textColor: "#ffffff",
     borderRadius: 99,
+    fontFamily: "Inter, Arial, sans-serif",
     fontSize: 14,
     fontWeight: "semibold",
+    fontStyle: "normal",
+    textDecoration: "none",
+    letterSpacing: 0,
     href: "#",
     borderColor: "transparent",
     borderWidth: 0,
@@ -156,7 +169,34 @@ export function createElement(
     case "text": return createTextElement(x, y, width, height);
     case "image": return createImageElement(x, y, width, height);
     case "button": return createButtonElement(x, y, width, height);
+    case "vector": return createVectorElement(x, y, width, height);
   }
+}
+
+export function createVectorElement(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }> = [
+    { x: 0.12, y: 0.18 },
+    { x: 0.86, y: 0.1 },
+    { x: 0.94, y: 0.72 },
+    { x: 0.42, y: 0.94 },
+    { x: 0.08, y: 0.58 },
+  ],
+): VectorElement {
+  return {
+    ...(baseElement("vector", x, y, width, height) as unknown as Omit<VectorElement, "type">),
+    type: "vector",
+    name: "Vector",
+    fill: "#e2e8f0",
+    fillOpacity: 1,
+    borderColor: "#64748b",
+    borderWidth: 1,
+    points,
+    closed: true,
+  };
 }
 
 export type NavbarSeedLink = {

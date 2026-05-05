@@ -105,7 +105,7 @@
             "transition": "none"
           }
         ],
-        "content": "Hero",
+        "content": "Hero ",
         "fontSize": 64,
         "fontWeight": "bold",
         "color": "#ffffff",
@@ -131,11 +131,13 @@
             "lineHeight": 1.06
           },
           "desktop": {
-            "x": 79,
-            "y": 146,
-            "xPct": 0.05486111111111111,
-            "boxShadow": "",
-            "clipShape": "none"
+            "x": 767,
+            "y": 432,
+            "xPct": 0.5326388888888889,
+            "boxShadow": "0 24px 80px rgba(15,23,42,0.3)",
+            "clipShape": "none",
+            "mixBlendMode": "hard-light",
+            "fontFamily": "Inter, A"
           }
         }
       },
@@ -293,9 +295,9 @@
             "clipShape": "diamond"
           },
           "desktop": {
-            "x": -7,
-            "y": 36,
-            "xPct": -0.004861111111111111,
+            "x": 0,
+            "y": 7,
+            "xPct": 0,
             "width": 1457,
             "height": 593,
             "widthPct": 1.0118055555555556,
@@ -312,5 +314,5 @@
     ]
   },
   "createdAt": "2026-04-15T15:34:58.926Z",
-  "updatedAt": "2026-05-01T17:54:50.845Z"
+  "updatedAt": "2026-05-05T08:13:55.004Z"
 }

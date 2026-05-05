@@ -283,6 +283,17 @@
         "widthPct": 0.09583333333333334,
         "mobile": {
           "visible": false
+        },
+        "responsive": {
+          "desktop": {
+            "x": 1056,
+            "y": 16,
+            "width": 360,
+            "height": 40,
+            "xPct": 0.7333333333333333,
+            "widthPct": 0.25,
+            "boxShadow": "0 24px 80px rgba(15,23,42,0.3)"
+          }
         }
       },
       {
@@ -497,6 +508,12 @@
             "widthPct": 0.88,
             "height": 210,
             "borderRadius": 22
+          },
+          "desktop": {
+            "x": 855,
+            "y": 114,
+            "xPct": 0.59375,
+            "mixBlendMode": "normal"
           }
         }
       },
@@ -718,5 +735,5 @@
     ]
   },
   "createdAt": "2026-04-10T14:05:47.462Z",
-  "updatedAt": "2026-04-30T14:27:17.946Z"
+  "updatedAt": "2026-05-05T08:16:41.467Z"
 }

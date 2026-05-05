@@ -14,8 +14,9 @@ import type {
   PageSectionInstance,
   RectangleElement,
   TextElement,
+  VectorElement,
 } from "@/lib/pages/types";
-import { createElement } from "@/lib/pages/source";
+import { createElement, createVectorElement } from "@/lib/pages/source";
 import { DEFAULT_FRAME_WIDTH, getFrameWidthForViewport } from "@/lib/editor/constants";
 import type { EditorCanvasTool, FrameViewportPreset } from "@/lib/editor/types";
 import { isDrawTool, drawToolToElementType } from "@/lib/editor/types";
@@ -38,6 +39,7 @@ interface DrawState {
   startY: number;
   currentX: number;
   currentY: number;
+  points?: Array<{ x: number; y: number }>;
 }
 
 interface DragState {
@@ -111,6 +113,35 @@ function drawRect(draw: DrawState) {
   };
 }
 
+function normalizeVectorPoints(points: Array<{ x: number; y: number }>) {
+  if (points.length < 2) {
+    return {
+      rect: { x: points[0]?.x ?? 0, y: points[0]?.y ?? 0, width: 120, height: 120 },
+      points: [
+        { x: 0.1, y: 0.1 },
+        { x: 0.9, y: 0.18 },
+        { x: 0.78, y: 0.88 },
+        { x: 0.18, y: 0.78 },
+      ],
+    };
+  }
+
+  const minX = Math.min(...points.map((p) => p.x));
+  const minY = Math.min(...points.map((p) => p.y));
+  const maxX = Math.max(...points.map((p) => p.x));
+  const maxY = Math.max(...points.map((p) => p.y));
+  const width = Math.max(8, maxX - minX);
+  const height = Math.max(8, maxY - minY);
+
+  return {
+    rect: { x: minX, y: minY, width, height },
+    points: points.map((p) => ({
+      x: (p.x - minX) / width,
+      y: (p.y - minY) / height,
+    })),
+  };
+}
+
 const HANDLE_POSITIONS: Record<
   ResizeHandle,
   { left: string; top: string; cursor: string }
@@ -172,7 +203,7 @@ function RectangleRenderer({ el }: { el: RectangleElement }) {
         backgroundSize: hasImageFill ? el.backgroundImageFit ?? "cover" : undefined,
         border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
         borderRadius: el.borderRadius,
-        opacity: el.opacity,
+        opacity: el.opacity * (el.fillOpacity ?? 1),
         boxSizing: "border-box",
       }}
     />
@@ -183,12 +214,18 @@ function TextRenderer({ el }: { el: TextElement }) {
   const weightMap: Record<string, number> = {
     normal: 400, medium: 500, semibold: 600, bold: 700,
   };
+  const weight = weightMap[el.fontWeight] ?? (Number(el.fontWeight) || 400);
   return (
     <div
       style={{
         width: "100%", height: "100%",
         fontSize: el.fontSize,
-        fontWeight: weightMap[el.fontWeight] ?? 400,
+        fontFamily: el.fontFamily || "inherit",
+        fontWeight: weight,
+        fontStyle: el.fontStyle ?? "normal",
+        letterSpacing: el.letterSpacing,
+        textDecoration: el.textDecoration ?? "none",
+        textTransform: el.textTransform ?? "none",
         color: el.color,
         textAlign: el.textAlign,
         lineHeight: el.lineHeight,
@@ -240,6 +277,7 @@ function ButtonRenderer({ el }: { el: ButtonElement }) {
   const weightMap: Record<string, number> = {
     normal: 400, medium: 500, semibold: 600, bold: 700,
   };
+  const weight = weightMap[el.fontWeight] ?? (Number(el.fontWeight) || 600);
   return (
     <div
       style={{
@@ -248,18 +286,61 @@ function ButtonRenderer({ el }: { el: ButtonElement }) {
         color: el.textColor,
         borderRadius: el.borderRadius,
         fontSize: el.fontSize,
-        fontWeight: weightMap[el.fontWeight] ?? 600,
-        opacity: el.opacity,
+        fontFamily: el.fontFamily || "sans-serif",
+        fontWeight: weight,
+        fontStyle: el.fontStyle ?? "normal",
+        letterSpacing: el.letterSpacing,
+        textDecoration: el.textDecoration ?? "none",
+        opacity: el.opacity * (el.fillOpacity ?? 1),
         display: "flex", alignItems: "center", justifyContent: "center",
         border: el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : "none",
         boxSizing: "border-box",
         cursor: "default",
         userSelect: "none",
-        fontFamily: "sans-serif",
       }}
     >
       {el.label}
     </div>
+  );
+}
+
+function buildMaskClipPath(
+  elementFrame: { x: number; y: number; width: number; height: number },
+  maskFrame?: { x: number; y: number; width: number; height: number },
+) {
+  if (!maskFrame) return undefined;
+
+  const left = Math.max(elementFrame.x, maskFrame.x);
+  const top = Math.max(elementFrame.y, maskFrame.y);
+  const right = Math.min(elementFrame.x + elementFrame.width, maskFrame.x + maskFrame.width);
+  const bottom = Math.min(elementFrame.y + elementFrame.height, maskFrame.y + maskFrame.height);
+  if (right <= left || bottom <= top) return "inset(50%)";
+
+  return `inset(${top - elementFrame.y}px ${elementFrame.x + elementFrame.width - right}px ${elementFrame.y + elementFrame.height - bottom}px ${left - elementFrame.x}px)`;
+}
+
+function VectorRenderer({ el }: { el: VectorElement }) {
+  const d = el.points
+    .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x * 100} ${point.y * 100}`)
+    .join(" ");
+  const path = `${d}${el.closed ? " Z" : ""}`;
+
+  return (
+    <svg
+      aria-hidden="true"
+      preserveAspectRatio="none"
+      style={{ display: "block", height: "100%", opacity: el.opacity, width: "100%" }}
+      viewBox="0 0 100 100"
+    >
+      <path
+        d={path}
+        fill={el.fill}
+        fillOpacity={el.fillOpacity ?? 1}
+        stroke={el.borderWidth > 0 ? el.borderColor : "none"}
+        strokeWidth={el.borderWidth}
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
   );
 }
 
@@ -269,6 +350,7 @@ function ElementRenderer({ el }: { el: FreeElement }) {
     case "text":      return <TextRenderer el={el} />;
     case "image":     return <ImageRenderer el={el} />;
     case "button":    return <ButtonRenderer el={el} />;
+    case "vector":    return <VectorRenderer el={el} />;
   }
 }
 
@@ -321,6 +403,7 @@ function SectionWrapper({
     <div
       className={cn(
         "relative transition-[outline]",
+        props.clipChildren === false ? "overflow-visible" : "overflow-hidden",
         isSelected
           ? "outline outline-2 outline-[#4d8dff]"
           : "outline outline-0 outline-[#4d8dff]",
@@ -515,7 +598,13 @@ export function CanvasFrame({
     e.stopPropagation();
     updateSectionMetrics();
     const { x, y } = toLocalCoords(e.clientX, e.clientY);
-    drawStateRef.current = { startX: x, startY: y, currentX: x, currentY: y };
+    drawStateRef.current = {
+      startX: x,
+      startY: y,
+      currentX: x,
+      currentY: y,
+      points: activeTool === "vector" ? [{ x, y }] : undefined,
+    };
     setDrawPreview({ startX: x, startY: y, currentX: x, currentY: y });
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
   }
@@ -525,6 +614,12 @@ export function CanvasFrame({
     const { x, y } = toLocalCoords(e.clientX, e.clientY);
     drawStateRef.current.currentX = x;
     drawStateRef.current.currentY = y;
+    if (activeTool === "vector") {
+      const last = drawStateRef.current.points?.at(-1);
+      if (!last || Math.hypot(x - last.x, y - last.y) > 3) {
+        drawStateRef.current.points = [...(drawStateRef.current.points ?? []), { x, y }];
+      }
+    }
     setDrawPreview({ ...drawStateRef.current });
   }
 
@@ -534,7 +629,10 @@ export function CanvasFrame({
     drawStateRef.current = null;
     setDrawPreview(null);
 
-    const rect = drawRect(draw);
+    const vectorShape = activeTool === "vector"
+      ? normalizeVectorPoints(draw.points ?? [{ x: draw.startX, y: draw.startY }, { x: draw.currentX, y: draw.currentY }])
+      : null;
+    const rect = vectorShape?.rect ?? drawRect(draw);
     const minSize = 8;
     const containerWidth = renderWidth;
 
@@ -543,7 +641,11 @@ export function CanvasFrame({
       const defaultH = activeTool === "text" ? 40  : activeTool === "button" ? 44  : 160;
       const sectionId  = findSectionAtPoint(draw.startX, draw.startY);
       const sectionTop = sectionId ? (sectionMetricsRef.current.get(sectionId)?.top ?? 0) : 0;
-      const el = createElement(drawToolToElementType(activeTool), draw.startX, draw.startY - sectionTop, defaultW, defaultH);
+      const localX = draw.startX;
+      const localY = draw.startY - sectionTop;
+      const el = activeTool === "vector"
+        ? createVectorElement(localX, localY, defaultW, defaultH)
+        : createElement(drawToolToElementType(activeTool), localX, localY, defaultW, defaultH);
       const finalEl = sectionId
         ? scopeElementToSection(el, sectionId, containerWidth)
         : el;
@@ -554,7 +656,11 @@ export function CanvasFrame({
       const centerY    = rect.y + rect.height / 2;
       const sectionId  = findSectionAtPoint(centerX, centerY);
       const sectionTop = sectionId ? (sectionMetricsRef.current.get(sectionId)?.top ?? 0) : 0;
-      const el = createElement(drawToolToElementType(activeTool), rect.x, rect.y - sectionTop, rect.width, rect.height);
+      const localX = rect.x;
+      const localY = rect.y - sectionTop;
+      const el = activeTool === "vector" && vectorShape
+        ? createVectorElement(localX, localY, rect.width, rect.height, vectorShape.points)
+        : createElement(drawToolToElementType(activeTool), localX, localY, rect.width, rect.height);
       const finalEl = sectionId
         ? scopeElementToSection(el, sectionId, containerWidth)
         : el;
@@ -579,6 +685,7 @@ export function CanvasFrame({
     const el = source.elements.find((el) => el.id === elementId);
     if (!el) return;
     if (el.locked) return;
+    updateSectionMetrics();
     onElementDragStart?.(elementId);
     const frame = resolveElementFrame(el, viewport, renderWidth);
     dragStateRef.current = {
@@ -596,9 +703,9 @@ export function CanvasFrame({
     if (!drag) return;
     const dx   = (e.clientX - drag.startClientX) / zoom;
     const dy   = (e.clientY - drag.startClientY) / zoom;
-    const newX = Math.round(drag.startElemX + dx);
     const el   = source.elements.find((el) => el.id === drag.elementId);
     if (!el) return;
+    const newX = Math.round(drag.startElemX + dx);
     const newY = Math.round(drag.startElemY + dy);
     let updates: Partial<FreeElement> = { x: newX, y: newY };
     if (el.sectionId) {
@@ -634,6 +741,7 @@ export function CanvasFrame({
     const el = source.elements.find((el) => el.id === elementId);
     if (!el) return;
     if (el.locked) return;
+    updateSectionMetrics();
     onElementResizeStart?.(elementId);
     const frame = resolveElementFrame(el, viewport, renderWidth);
     resizeStateRef.current = {
@@ -650,11 +758,11 @@ export function CanvasFrame({
     const state = resizeStateRef.current;
     if (!state) return;
     const next    = applyResize(state, e.clientX, e.clientY, zoom);
-    const newX    = Math.round(next.x);
-    const newWidth = Math.round(next.width);
     const el = source.elements.find((el) => el.id === state.elementId);
     if (!el) return;
+    const newX = Math.round(next.x);
     const newY = Math.round(next.y);
+    const newWidth = Math.round(next.width);
     const newHeight = Math.round(next.height);
     let updates: Partial<FreeElement> = {
       x: newX,
@@ -714,11 +822,23 @@ export function CanvasFrame({
     }
 
     const override = box.override;
+    const elementFrame = resolveElementFrame(el, viewport, renderWidth);
+    const maskTarget = el.maskElementId
+      ? source.elements.find((candidate) =>
+          candidate.id === el.maskElementId &&
+          candidate.id !== el.id &&
+          candidate.sectionId === el.sectionId)
+      : undefined;
+    const maskClipPath = buildMaskClipPath(
+      elementFrame,
+      maskTarget ? resolveElementFrame(maskTarget, viewport, renderWidth) : undefined,
+    );
     const effectiveEl: FreeElement =
       el.type === "rectangle"
         ? {
             ...el,
             fill: override?.fill ?? el.fill,
+            fillOpacity: override?.fillOpacity ?? el.fillOpacity,
             borderRadius: override?.borderRadius ?? el.borderRadius,
             borderWidth: override?.borderWidth ?? el.borderWidth,
             borderColor: override?.borderColor ?? el.borderColor,
@@ -731,7 +851,12 @@ export function CanvasFrame({
         ? {
             ...el,
             fontSize: override?.fontSize ?? el.fontSize,
+            fontFamily: override?.fontFamily ?? el.fontFamily,
             fontWeight: override?.fontWeight ?? el.fontWeight,
+            fontStyle: override?.fontStyle ?? el.fontStyle,
+            letterSpacing: override?.letterSpacing ?? el.letterSpacing,
+            textDecoration: override?.textDecoration ?? el.textDecoration,
+            textTransform: override?.textTransform ?? el.textTransform,
             color: override?.color ?? el.color,
             textAlign: override?.textAlign ?? el.textAlign,
             lineHeight: override?.lineHeight ?? el.lineHeight,
@@ -745,15 +870,29 @@ export function CanvasFrame({
             borderRadius: override?.borderRadius ?? el.borderRadius,
             opacity: box.opacity,
           }
+        : el.type === "vector"
+        ? {
+            ...el,
+            fill: override?.fill ?? el.fill,
+            fillOpacity: override?.fillOpacity ?? el.fillOpacity,
+            borderWidth: override?.borderWidth ?? el.borderWidth,
+            borderColor: override?.borderColor ?? el.borderColor,
+            opacity: box.opacity,
+          }
         : {
             ...el,
             fill: override?.fill ?? el.fill,
+            fillOpacity: override?.fillOpacity ?? el.fillOpacity,
             textColor: override?.textColor ?? el.textColor,
             borderRadius: override?.borderRadius ?? el.borderRadius,
             fontSize: override?.fontSize ?? el.fontSize,
             fontWeight: override?.fontWeight ?? el.fontWeight,
             borderWidth: override?.borderWidth ?? el.borderWidth,
             borderColor: override?.borderColor ?? el.borderColor,
+            fontFamily: override?.fontFamily ?? el.fontFamily,
+            fontStyle: override?.fontStyle ?? el.fontStyle,
+            letterSpacing: override?.letterSpacing ?? el.letterSpacing,
+            textDecoration: override?.textDecoration ?? el.textDecoration,
             opacity: box.opacity,
           };
 
@@ -777,6 +916,7 @@ export function CanvasFrame({
                 : "default",
           userSelect: "none",
           opacity: box.opacity,
+          clipPath: maskClipPath,
         }}
         onPointerDown={(e) => {
           if (isEditing) return;
@@ -825,7 +965,12 @@ export function CanvasFrame({
                 padding:    0,
                 margin:     0,
                 fontSize:   (effectiveEl as TextElement).fontSize,
-                fontWeight: ({ normal: 400, medium: 500, semibold: 600, bold: 700 } as Record<string, number>)[(effectiveEl as TextElement).fontWeight] ?? 400,
+                fontFamily: (effectiveEl as TextElement).fontFamily ?? "inherit",
+                fontWeight: ({ normal: 400, medium: 500, semibold: 600, bold: 700 } as Record<string, number>)[(effectiveEl as TextElement).fontWeight] ?? (Number((effectiveEl as TextElement).fontWeight) || 400),
+                fontStyle: (effectiveEl as TextElement).fontStyle ?? "normal",
+                letterSpacing: (effectiveEl as TextElement).letterSpacing,
+                textDecoration: (effectiveEl as TextElement).textDecoration ?? "none",
+                textTransform: (effectiveEl as TextElement).textTransform ?? "none",
                 color:      (effectiveEl as TextElement).color,
                 textAlign:  (effectiveEl as TextElement).textAlign,
                 lineHeight: String((effectiveEl as TextElement).lineHeight),
@@ -833,7 +978,6 @@ export function CanvasFrame({
                 whiteSpace: "pre-wrap",
                 wordBreak:  "break-word",
                 cursor:     "text",
-                fontFamily: "inherit",
                 zIndex:     1,
               }}
               onBlur={(e) => commitTextEdit(el.id, e.currentTarget.value)}
@@ -1000,7 +1144,10 @@ export function CanvasFrame({
 
       {/* ── Draw preview ── */}
       {drawPreview && (() => {
-        const r = drawRect(drawPreview);
+        const vectorPoints = drawPreview.points;
+        const r = activeTool === "vector" && vectorPoints && vectorPoints.length > 1
+          ? normalizeVectorPoints(vectorPoints).rect
+          : drawRect(drawPreview);
         return (
           <div
             style={{
@@ -1009,13 +1156,25 @@ export function CanvasFrame({
               top:       r.y,
               width:     Math.max(r.width, 1),
               height:    Math.max(r.height, 1),
-              border:    "2px dashed #4d8dff",
-              background: "rgba(77,141,255,0.08)",
+              border:    activeTool === "vector" ? "none" : "2px dashed #4d8dff",
+              background: activeTool === "vector" ? "transparent" : "rgba(77,141,255,0.08)",
               borderRadius: 4,
               pointerEvents: "none",
               zIndex:    9999,
             }}
-          />
+          >
+            {activeTool === "vector" && vectorPoints && vectorPoints.length > 1 && (() => {
+              const normalized = normalizeVectorPoints(vectorPoints);
+              const d = normalized.points
+                .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x * 100} ${point.y * 100}`)
+                .join(" ");
+              return (
+                <svg preserveAspectRatio="none" style={{ height: "100%", width: "100%" }} viewBox="0 0 100 100">
+                  <path d={d} fill="rgba(77,141,255,0.12)" stroke="#4d8dff" strokeDasharray="4 4" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                </svg>
+              );
+            })()}
+          </div>
         );
       })()}
 

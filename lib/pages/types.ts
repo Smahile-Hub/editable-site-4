@@ -22,7 +22,7 @@ export interface StructuredPageSource {
 
 // ─── Free-canvas element types ────────────────────────────────────────────────
 
-export type FreeElementType = "rectangle" | "text" | "image" | "button";
+export type FreeElementType = "rectangle" | "text" | "image" | "button" | "vector";
 
 export type ElementClipShape =
   | "none"
@@ -120,7 +120,14 @@ export interface ResponsiveElementOverride {
   textColor?: string;
   textAlign?: "left" | "center" | "right";
   lineHeight?: number;
+  fontFamily?: string;
+  letterSpacing?: number;
+  paragraphSpacing?: number;
+  textTransform?: "none" | "uppercase" | "lowercase" | "capitalize";
+  fontStyle?: "normal" | "italic";
+  textDecoration?: "none" | "underline" | "line-through";
   fill?: string;
+  fillOpacity?: number;
   borderRadius?: number;
   borderWidth?: number;
   borderColor?: string;
@@ -160,6 +167,8 @@ export interface FreeElementBase {
   filterBlur?: number;
   backdropBlur?: number;
   mixBlendMode?: ElementBlendMode;
+  /** Clip this layer to another layer's rectangular bounds, Figma-style mask target. */
+  maskElementId?: string;
   interactions: ElementInteraction[];
   /** If set, x/y are relative to this section's top-left corner. */
   sectionId?: string;
@@ -186,6 +195,7 @@ export interface FreeElementBase {
 export interface RectangleElement extends FreeElementBase {
   type: "rectangle";
   fill: string;
+  fillOpacity?: number;
   borderColor: string;
   borderWidth: number;
   borderRadius: number;
@@ -198,8 +208,14 @@ export interface TextElement extends FreeElementBase {
   type: "text";
   content: string;
   href?: string;
+  fontFamily?: string;
   fontSize: number;
   fontWeight: string;
+  fontStyle?: "normal" | "italic";
+  textDecoration?: "none" | "underline" | "line-through";
+  textTransform?: "none" | "uppercase" | "lowercase" | "capitalize";
+  letterSpacing?: number;
+  paragraphSpacing?: number;
   color: string;
   textAlign: "left" | "center" | "right";
   lineHeight: number;
@@ -218,20 +234,36 @@ export interface ButtonElement extends FreeElementBase {
   type: "button";
   label: string;
   fill: string;
+  fillOpacity?: number;
   textColor: string;
   borderRadius: number;
+  fontFamily?: string;
   fontSize: number;
   fontWeight: string;
+  fontStyle?: "normal" | "italic";
+  textDecoration?: "none" | "underline" | "line-through";
+  letterSpacing?: number;
   href: string;
   borderColor: string;
   borderWidth: number;
+}
+
+export interface VectorElement extends FreeElementBase {
+  type: "vector";
+  fill: string;
+  fillOpacity?: number;
+  borderColor: string;
+  borderWidth: number;
+  points: Array<{ x: number; y: number }>;
+  closed: boolean;
 }
 
 export type FreeElement =
   | RectangleElement
   | TextElement
   | ImageElement
-  | ButtonElement;
+  | ButtonElement
+  | VectorElement;
 
 // ─── Version 3 source (sections + free elements) ──────────────────────────────
 

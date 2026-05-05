@@ -22,6 +22,9 @@ const FONT_WEIGHT_MAP: Record<string, number> = {
   semibold: 600,
   bold: 700,
 };
+function fontWeight(value: string) {
+  return FONT_WEIGHT_MAP[value] ?? (Number(value) || 400);
+}
 
 function cssUrl(value: string) {
   return value.replace(/"/g, '\\"');
@@ -300,8 +303,13 @@ export function buildResponsiveCssForElement(
           innerRules.push(`font-size:${override.fontSize}px`);
         }
         if (override.fontWeight !== undefined) {
-          innerRules.push(`font-weight:${FONT_WEIGHT_MAP[override.fontWeight] ?? 400}`);
+          innerRules.push(`font-weight:${fontWeight(override.fontWeight)}`);
         }
+        if (override.fontFamily !== undefined) innerRules.push(`font-family:${override.fontFamily}`);
+        if (override.fontStyle !== undefined) innerRules.push(`font-style:${override.fontStyle}`);
+        if (override.letterSpacing !== undefined) innerRules.push(`letter-spacing:${override.letterSpacing}px`);
+        if (override.textDecoration !== undefined) innerRules.push(`text-decoration:${override.textDecoration}`);
+        if (override.textTransform !== undefined) innerRules.push(`text-transform:${override.textTransform}`);
         if (override.color !== undefined) {
           innerRules.push(`color:${override.color}`);
         }
@@ -316,6 +324,9 @@ export function buildResponsiveCssForElement(
       if (element.type === "rectangle") {
         if (override.fill !== undefined) {
           containerRules.push(`background:${override.fill}`);
+        }
+        if (override.fillOpacity !== undefined) {
+          containerRules.push(`opacity:${override.fillOpacity}`);
         }
         if (override.borderRadius !== undefined) {
           containerRules.push(`border-radius:${override.borderRadius}px`);
@@ -368,8 +379,13 @@ export function buildResponsiveCssForElement(
           containerRules.push(`font-size:${override.fontSize}px`);
         }
         if (override.fontWeight !== undefined) {
-          containerRules.push(`font-weight:${FONT_WEIGHT_MAP[override.fontWeight] ?? 600}`);
+          containerRules.push(`font-weight:${fontWeight(override.fontWeight)}`);
         }
+        if (override.fontFamily !== undefined) containerRules.push(`font-family:${override.fontFamily}`);
+        if (override.fontStyle !== undefined) containerRules.push(`font-style:${override.fontStyle}`);
+        if (override.letterSpacing !== undefined) containerRules.push(`letter-spacing:${override.letterSpacing}px`);
+        if (override.textDecoration !== undefined) containerRules.push(`text-decoration:${override.textDecoration}`);
+        if (override.fillOpacity !== undefined) containerRules.push(`opacity:${override.fillOpacity}`);
         if (override.borderWidth !== undefined) {
           containerRules.push(`border-width:${override.borderWidth}px`);
           containerRules.push("border-style:solid");
@@ -377,6 +393,14 @@ export function buildResponsiveCssForElement(
         if (override.borderColor !== undefined) {
           containerRules.push(`border-color:${override.borderColor}`);
         }
+      }
+
+      if (element.type === "vector") {
+        if (override.fillOpacity !== undefined) containerRules.push(`opacity:${override.fillOpacity}`);
+        if (override.fill !== undefined) innerRules.push(`fill:${override.fill}`);
+        if (override.fillOpacity !== undefined) innerRules.push(`fill-opacity:${override.fillOpacity}`);
+        if (override.borderColor !== undefined) innerRules.push(`stroke:${override.borderColor}`);
+        if (override.borderWidth !== undefined) innerRules.push(`stroke-width:${override.borderWidth}`);
       }
     }
 
