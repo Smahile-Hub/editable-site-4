@@ -232,6 +232,8 @@ export type HeroSeedConfig = {
   imageAlt?: string;
 };
 
+export type EditableSectionItemKind = "text" | "button" | "image" | "shape";
+
 function normalizeHref(value: string | undefined, fallback = "#") {
   const next = value?.trim();
   return next && next.length > 0 ? next : fallback;
@@ -254,6 +256,451 @@ function createTextHrefInteraction(href: string): ElementInteraction[] {
     targetSlug: targetSlug || "home",
     transition: "none",
   }];
+}
+
+function sectionText(
+  sectionId: string,
+  containerWidth: number,
+  name: string,
+  content: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  options: Partial<TextElement> = {},
+): TextElement {
+  return {
+    ...createTextElement(x, y, width, height),
+    name,
+    content,
+    sectionId,
+    xPct: x / containerWidth,
+    widthPct: width / containerWidth,
+    ...options,
+  };
+}
+
+function sectionButton(
+  sectionId: string,
+  containerWidth: number,
+  name: string,
+  label: string,
+  href: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  options: Partial<ButtonElement> = {},
+): ButtonElement {
+  return {
+    ...createButtonElement(x, y, width, height),
+    name,
+    label,
+    href: normalizeHref(href),
+    sectionId,
+    xPct: x / containerWidth,
+    widthPct: width / containerWidth,
+    ...options,
+  };
+}
+
+function sectionRect(
+  sectionId: string,
+  containerWidth: number,
+  name: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  options: Partial<RectangleElement> = {},
+): RectangleElement {
+  return {
+    ...createRectangleElement(x, y, width, height),
+    name,
+    sectionId,
+    xPct: x / containerWidth,
+    widthPct: width / containerWidth,
+    ...options,
+  };
+}
+
+export function createEditableSectionQuickAddElement(
+  sectionId: string,
+  containerWidth: number,
+  kind: EditableSectionItemKind,
+  count: number,
+): FreeElement {
+  const offset = count * 18;
+  if (kind === "text") {
+    return sectionText(
+      sectionId,
+      containerWidth,
+      `Section text ${count + 1}`,
+      "Edit this text",
+      96,
+      96 + offset,
+      420,
+      64,
+      {
+        fontSize: 32,
+        fontWeight: "semibold",
+        color: "#0f172a",
+        lineHeight: 1.15,
+        responsive: {
+          tablet: { xPct: 0.07, widthPct: 0.72, y: 82 + offset, fontSize: 28 },
+          mobile: { xPct: 0.06, widthPct: 0.88, y: 64 + offset, fontSize: 24 },
+        },
+      },
+    );
+  }
+
+  if (kind === "button") {
+    return sectionButton(
+      sectionId,
+      containerWidth,
+      `Section button ${count + 1}`,
+      "Call to action",
+      "#",
+      96,
+      260 + offset,
+      156,
+      48,
+      {
+        fill: "#2563eb",
+        textColor: "#ffffff",
+        borderRadius: 999,
+        fontSize: 15,
+        fontWeight: "semibold",
+        borderColor: "transparent",
+        borderWidth: 0,
+        responsive: {
+          tablet: { xPct: 0.07, y: 242 + offset, widthPct: 0.22 },
+          mobile: { xPct: 0.06, y: 220 + offset, widthPct: 0.52 },
+        },
+      },
+    );
+  }
+
+  if (kind === "image") {
+    const x = containerWidth - 540;
+    return {
+      ...createImageElement(x, 92 + offset, 444, 300),
+      name: `Section image ${count + 1}`,
+      src: "",
+      alt: "",
+      objectFit: "cover",
+      borderRadius: 24,
+      sectionId,
+      xPct: x / containerWidth,
+      widthPct: 444 / containerWidth,
+      responsive: {
+        tablet: { xPct: 0.53, y: 96 + offset, widthPct: 0.38, height: 240 },
+        mobile: { xPct: 0.06, y: 330 + offset, widthPct: 0.88, height: 220 },
+      },
+    } as ImageElement;
+  }
+
+  return sectionRect(
+    sectionId,
+    containerWidth,
+    `Section shape ${count + 1}`,
+    containerWidth - 420,
+    72 + offset,
+    220,
+    220,
+    {
+      fill: "#dbeafe",
+      borderColor: "transparent",
+      borderWidth: 0,
+      borderRadius: 36,
+      opacity: 0.7,
+      responsive: {
+        tablet: { xPct: 0.66, y: 68 + offset, widthPct: 0.24, height: 180, opacity: 0.55 },
+        mobile: { xPct: 0.58, y: 42 + offset, widthPct: 0.32, height: 110, opacity: 0.45 },
+      },
+    },
+  );
+}
+
+export function createSectionSeedElements(
+  section: PageSectionInstance,
+  containerWidth: number,
+): FreeElement[] {
+  const props = section.props;
+  const sectionId = section.id;
+  const textDark = "#0f172a";
+  const textMuted = "#64748b";
+  const textLight = "#f8fafc";
+  const textLightMuted = "#cbd5e1";
+
+  if (section.type === "navbar") {
+    return createNavbarSeedElements(sectionId, containerWidth, {
+      brandHref: "/",
+      brandLabel: readSectionString(props, "brand", "Brand"),
+      ctaHref: readSectionString(props, "ctaHref", "#"),
+      ctaLabel: readSectionString(props, "ctaLabel", "Get started"),
+    });
+  }
+
+  if (section.type === "hero") {
+    return createHeroSeedElements(sectionId, containerWidth, {
+      eyebrow: readSectionString(props, "eyebrow", "New release"),
+      heading: readSectionString(props, "heading", "Build a hero section that feels composed, not boxed in."),
+      body: readSectionString(props, "body", "Use real editable layers for text, actions, images, and shapes, then refine each viewport intentionally."),
+      primaryLabel: readSectionString(props, "primaryLabel", "Get started"),
+      primaryHref: readSectionString(props, "primaryHref", "#"),
+      secondaryLabel: readSectionString(props, "secondaryLabel", "See examples"),
+      secondaryHref: readSectionString(props, "secondaryHref", "#"),
+      imageUrl: readSectionString(props, "imageUrl", ""),
+      imageAlt: readSectionString(props, "imageAlt", "Hero image"),
+    });
+  }
+
+  if (section.type === "logoStrip") {
+    const logoNames = [
+      readSectionString(props, "logoOne", "Northstar"),
+      readSectionString(props, "logoTwo", "Meridian"),
+      readSectionString(props, "logoThree", "Atlas"),
+      readSectionString(props, "logoFour", "Verve"),
+      readSectionString(props, "logoFive", "Summit"),
+    ];
+    const logoWidth = 196;
+    const gap = 20;
+    const startX = Math.round((containerWidth - logoNames.length * logoWidth - (logoNames.length - 1) * gap) / 2);
+    return [
+      sectionText(sectionId, containerWidth, "Eyebrow", readSectionString(props, "eyebrow", "Used by fast-moving teams"), 92, 58, 320, 28, {
+        color: textMuted,
+        fontSize: 13,
+        fontWeight: "semibold",
+        textTransform: "uppercase",
+        letterSpacing: 2.5,
+      }),
+      sectionText(sectionId, containerWidth, "Heading", readSectionString(props, "heading", "Built for sites that need polish without chaos."), 92, 102, 700, 42, {
+        color: textDark,
+        fontSize: 28,
+        fontWeight: "semibold",
+        lineHeight: 1.2,
+      }),
+      ...logoNames.flatMap((logo, index) => {
+        const x = startX + index * (logoWidth + gap);
+        return [
+          sectionRect(sectionId, containerWidth, `Logo ${index + 1} card`, x, 184, logoWidth, 76, {
+            fill: "#ffffff",
+            borderColor: "#e2e8f0",
+            borderWidth: 1,
+            borderRadius: 18,
+          }),
+          sectionText(sectionId, containerWidth, `Logo ${index + 1}`, logo, x + 18, 211, logoWidth - 36, 24, {
+            color: textMuted,
+            fontSize: 13,
+            fontWeight: "semibold",
+            textAlign: "center",
+            textTransform: "uppercase",
+            letterSpacing: 2,
+          }),
+        ];
+      }),
+    ];
+  }
+
+  if (section.type === "featureGrid") {
+    const dark = props.theme === "dark";
+    const headingColor = dark ? textLight : textDark;
+    const bodyColor = dark ? textLightMuted : textMuted;
+    const cardFill = dark ? "rgba(255,255,255,0.06)" : "#f8fafc";
+    const cardBorder = dark ? "rgba(255,255,255,0.12)" : "#e2e8f0";
+    const cardY = 370;
+    const cardW = 382;
+    const cardGap = 25;
+    const cardStartX = 92;
+    const cards = [
+      [readSectionString(props, "cardOneTitle", "Instant clarity"), readSectionString(props, "cardOneBody", "Top-level sections make the page readable, editable, and easy to rearrange.")],
+      [readSectionString(props, "cardTwoTitle", "Preview everywhere"), readSectionString(props, "cardTwoBody", "Desktop, tablet, and mobile views stay one click away while editing the same page.")],
+      [readSectionString(props, "cardThreeTitle", "A calmer editor"), readSectionString(props, "cardThreeBody", "The canvas leads, with the inspector and layers panel supporting the work instead of dominating it.")],
+    ];
+    return [
+      sectionText(sectionId, containerWidth, "Eyebrow", readSectionString(props, "eyebrow", "Why teams switch"), 92, 82, 260, 28, {
+        color: dark ? "#94a3b8" : "#2563eb",
+        fontSize: 13,
+        fontWeight: "semibold",
+        textTransform: "uppercase",
+        letterSpacing: 2.5,
+      }),
+      sectionText(sectionId, containerWidth, "Heading", readSectionString(props, "heading", "Structure and speed in the same workspace."), 92, 132, 770, 120, {
+        color: headingColor,
+        fontSize: 52,
+        fontWeight: "bold",
+        lineHeight: 1.08,
+        responsive: {
+          tablet: { xPct: 0.07, widthPct: 0.78, y: 106, fontSize: 44 },
+          mobile: { xPct: 0.06, widthPct: 0.88, y: 92, height: 126, fontSize: 34 },
+        },
+      }),
+      sectionText(sectionId, containerWidth, "Body", readSectionString(props, "body", "Arrange polished sections on the canvas, keep the public runtime real, and stay ready for a deeper component system as the product grows."), 92, 270, 720, 72, {
+        color: bodyColor,
+        fontSize: 18,
+        lineHeight: 1.55,
+      }),
+      ...cards.flatMap(([title, body], index) => {
+        const x = cardStartX + index * (cardW + cardGap);
+        return [
+          sectionRect(sectionId, containerWidth, `Card ${index + 1}`, x, cardY, cardW, 170, {
+            fill: cardFill,
+            borderColor: cardBorder,
+            borderWidth: 1,
+            borderRadius: 24,
+            boxShadow: dark ? "" : "0 24px 80px rgba(15,23,42,0.08)",
+          }),
+          sectionText(sectionId, containerWidth, `Card ${index + 1} title`, title, x + 28, cardY + 30, cardW - 56, 36, {
+            color: headingColor,
+            fontSize: 22,
+            fontWeight: "semibold",
+          }),
+          sectionText(sectionId, containerWidth, `Card ${index + 1} body`, body, x + 28, cardY + 78, cardW - 56, 72, {
+            color: bodyColor,
+            fontSize: 15,
+            lineHeight: 1.55,
+          }),
+        ];
+      }),
+    ];
+  }
+
+  if (section.type === "testimonial") {
+    const dark = props.theme === "dark";
+    const headingColor = dark ? textLight : textDark;
+    const bodyColor = dark ? textLightMuted : textMuted;
+    return [
+      sectionRect(sectionId, containerWidth, "Quote card", 260, 58, 920, 310, {
+        fill: dark ? "rgba(255,255,255,0.06)" : "#ffffff",
+        borderColor: dark ? "rgba(255,255,255,0.12)" : "#e2e8f0",
+        borderWidth: 1,
+        borderRadius: 28,
+        boxShadow: dark ? "" : "0 24px 90px rgba(15,23,42,0.08)",
+      }),
+      sectionText(sectionId, containerWidth, "Eyebrow", readSectionString(props, "eyebrow", "Client voice"), 318, 106, 220, 26, {
+        color: dark ? "#94a3b8" : "#2563eb",
+        fontSize: 13,
+        fontWeight: "semibold",
+        textTransform: "uppercase",
+        letterSpacing: 2.5,
+      }),
+      sectionText(sectionId, containerWidth, "Quote", `"${readSectionString(props, "quote", "This feels closer to arranging a product in space than wrestling with a traditional CMS.")}"`, 318, 158, 805, 118, {
+        color: headingColor,
+        fontSize: 34,
+        fontWeight: "medium",
+        lineHeight: 1.45,
+      }),
+      sectionText(sectionId, containerWidth, "Name", readSectionString(props, "name", "Avery Stone"), 318, 298, 280, 28, {
+        color: headingColor,
+        fontSize: 16,
+        fontWeight: "semibold",
+      }),
+      sectionText(sectionId, containerWidth, "Role", readSectionString(props, "role", "Creative Director, Meridian"), 318, 328, 360, 24, {
+        color: bodyColor,
+        fontSize: 14,
+      }),
+    ];
+  }
+
+  if (section.type === "ctaBand") {
+    return [
+      sectionText(sectionId, containerWidth, "Heading", readSectionString(props, "heading", "Bring the next page to life in minutes."), 320, 72, 800, 112, {
+        color: textLight,
+        fontSize: 52,
+        fontWeight: "bold",
+        textAlign: "center",
+        lineHeight: 1.1,
+      }),
+      sectionText(sectionId, containerWidth, "Body", readSectionString(props, "body", "Insert a polished section, tune the message, and keep moving without losing the calm of the canvas."), 380, 198, 680, 72, {
+        color: "#e0e7ff",
+        fontSize: 18,
+        textAlign: "center",
+        lineHeight: 1.55,
+      }),
+      sectionButton(sectionId, containerWidth, "CTA button", readSectionString(props, "buttonLabel", "Create a page"), readSectionString(props, "buttonHref", "#"), 630, 296, 180, 50, {
+        fill: "#ffffff",
+        textColor: textDark,
+        borderRadius: 999,
+        fontSize: 15,
+        fontWeight: "semibold",
+      }),
+    ];
+  }
+
+  if (section.type === "footer") {
+    const dark = props.theme !== "light";
+    const headingColor = dark ? textLight : textDark;
+    const bodyColor = dark ? textLightMuted : textMuted;
+    const links = [
+      [readSectionString(props, "linkOneLabel", "Privacy"), readSectionString(props, "linkOneHref", "/privacy")],
+      [readSectionString(props, "linkTwoLabel", "Terms"), readSectionString(props, "linkTwoHref", "/terms")],
+      [readSectionString(props, "linkThreeLabel", "Contact"), readSectionString(props, "linkThreeHref", "/contact")],
+    ];
+    return [
+      sectionText(sectionId, containerWidth, "Brand", readSectionString(props, "brand", "Northstar"), 92, 58, 280, 32, {
+        color: headingColor,
+        fontSize: 22,
+        fontWeight: "semibold",
+      }),
+      sectionText(sectionId, containerWidth, "Body", readSectionString(props, "body", "A page builder designed around real runtime output and a calmer editing flow."), 92, 110, 620, 72, {
+        color: bodyColor,
+        fontSize: 15,
+        lineHeight: 1.55,
+      }),
+      ...links.map(([label, href], index) =>
+        sectionText(sectionId, containerWidth, `Footer link ${index + 1}`, label, 920 + index * 132, 142, 100, 26, {
+          href,
+          color: bodyColor,
+          fontSize: 14,
+          interactions: createTextHrefInteraction(href),
+        }),
+      ),
+    ];
+  }
+
+  return [
+    sectionText(sectionId, containerWidth, "Heading", readSectionString(props, "sectionTitle", "Custom section"), 96, 96, 560, 72, {
+      color: textDark,
+      fontSize: 44,
+      fontWeight: "bold",
+      lineHeight: 1.1,
+      responsive: {
+        tablet: { xPct: 0.07, widthPct: 0.72, y: 84, fontSize: 38 },
+        mobile: { xPct: 0.06, widthPct: 0.88, y: 72, height: 92, fontSize: 32 },
+      },
+    }),
+    sectionText(sectionId, containerWidth, "Body", "Add text, buttons, images, and shapes to make this section yours.", 96, 188, 520, 64, {
+      color: textMuted,
+      fontSize: 18,
+      lineHeight: 1.5,
+      responsive: {
+        tablet: { xPct: 0.07, widthPct: 0.68, y: 178 },
+        mobile: { xPct: 0.06, widthPct: 0.88, y: 178, height: 80, fontSize: 16 },
+      },
+    }),
+    sectionRect(sectionId, containerWidth, "Accent shape", 870, 82, 340, 260, {
+      fill: "#dbeafe",
+      borderColor: "transparent",
+      borderRadius: 36,
+      opacity: 0.8,
+      responsive: {
+        tablet: { xPct: 0.58, y: 88, widthPct: 0.32, height: 220 },
+        mobile: { xPct: 0.16, y: 292, widthPct: 0.68, height: 150 },
+      },
+    }),
+  ];
+}
+
+function readSectionString(
+  props: Record<string, unknown>,
+  key: string,
+  fallback: string,
+) {
+  const value = props[key];
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : fallback;
 }
 
 // ─── Navbar seed elements ─────────────────────────────────────────────────────

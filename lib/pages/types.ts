@@ -7,7 +7,8 @@ export type SectionTypeId =
   | "featureGrid"
   | "testimonial"
   | "ctaBand"
-  | "footer";
+  | "footer"
+  | "custom";
 
 export interface PageSectionInstance {
   id: string;

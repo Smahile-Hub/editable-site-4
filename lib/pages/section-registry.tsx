@@ -65,6 +65,9 @@ export interface SectionDefinition<TProps extends SectionPropsRecord = SectionPr
 }
 
 type LogoStripProps = {
+  sectionTitle?: string;
+  bgColor?: string;
+  minHeight?: number;
   eyebrow: string;
   heading: string;
   theme: "light" | "muted";
@@ -76,6 +79,9 @@ type LogoStripProps = {
 };
 
 type FeatureGridProps = {
+  sectionTitle?: string;
+  bgColor?: string;
+  minHeight?: number;
   eyebrow: string;
   heading: string;
   body: string;
@@ -89,6 +95,9 @@ type FeatureGridProps = {
 };
 
 type TestimonialProps = {
+  sectionTitle?: string;
+  bgColor?: string;
+  minHeight?: number;
   eyebrow: string;
   quote: string;
   name: string;
@@ -97,6 +106,9 @@ type TestimonialProps = {
 };
 
 type CtaBandProps = {
+  sectionTitle?: string;
+  bgColor?: string;
+  minHeight?: number;
   theme: "violet" | "dark";
   heading: string;
   body: string;
@@ -105,6 +117,9 @@ type CtaBandProps = {
 };
 
 type FooterProps = {
+  sectionTitle?: string;
+  bgColor?: string;
+  minHeight?: number;
   theme: "dark" | "light";
   brand: string;
   body: string;
@@ -114,6 +129,12 @@ type FooterProps = {
   linkTwoHref: string;
   linkThreeLabel: string;
   linkThreeHref: string;
+};
+
+type CustomSectionProps = {
+  sectionTitle: string;
+  bgColor: string;
+  minHeight: number;
 };
 
 function cx(...parts: Array<string | false | null | undefined>) {
@@ -152,6 +173,9 @@ const FLEX_JUSTIFY_OPTIONS: SectionFieldOption[] = [
 ];
 
 const LOGO_STRIP_DEFAULTS: LogoStripProps = {
+  sectionTitle: "Logo strip",
+  bgColor: "#f8fafc",
+  minHeight: 300,
   eyebrow: "Used by fast-moving teams",
   heading: "Built for sites that need polish without chaos.",
   theme: "muted",
@@ -163,6 +187,9 @@ const LOGO_STRIP_DEFAULTS: LogoStripProps = {
 };
 
 const FEATURE_GRID_DEFAULTS: FeatureGridProps = {
+  sectionTitle: "Feature grid",
+  bgColor: "#ffffff",
+  minHeight: 620,
   eyebrow: "Why teams switch",
   heading: "Structure and speed in the same workspace.",
   body:
@@ -177,6 +204,9 @@ const FEATURE_GRID_DEFAULTS: FeatureGridProps = {
 };
 
 const TESTIMONIAL_DEFAULTS: TestimonialProps = {
+  sectionTitle: "Testimonial",
+  bgColor: "#f8fafc",
+  minHeight: 420,
   eyebrow: "Client voice",
   quote:
     "This feels closer to arranging a product in space than wrestling with a traditional CMS.",
@@ -186,6 +216,9 @@ const TESTIMONIAL_DEFAULTS: TestimonialProps = {
 };
 
 const CTA_BAND_DEFAULTS: CtaBandProps = {
+  sectionTitle: "CTA band",
+  bgColor: "#312e81",
+  minHeight: 380,
   theme: "violet",
   heading: "Bring the next page to life in minutes.",
   body:
@@ -195,6 +228,9 @@ const CTA_BAND_DEFAULTS: CtaBandProps = {
 };
 
 const FOOTER_DEFAULTS: FooterProps = {
+  sectionTitle: "Footer",
+  bgColor: "#020617",
+  minHeight: 260,
   theme: "dark",
   brand: "Northstar",
   body: "A page builder designed around real runtime output and a calmer editing flow.",
@@ -206,12 +242,43 @@ const FOOTER_DEFAULTS: FooterProps = {
   linkThreeHref: "/contact",
 };
 
-function renderLink(href: unknown) {
-  return typeof href === "string" && href.trim() ? href : "#";
-}
+const CUSTOM_SECTION_DEFAULTS: CustomSectionProps = {
+  sectionTitle: "Custom section",
+  bgColor: "#ffffff",
+  minHeight: 480,
+};
+
+const EDITABLE_SECTION_FIELDS: SectionInspectorField[] = [
+  { key: "sectionTitle", label: "Section name", type: "text" },
+  { key: "bgColor", label: "Background", type: "color" },
+  { key: "minHeight", label: "Height (px)", type: "number", min: 120, max: 1800 },
+];
 
 function renderString(value: unknown, fallback: string) {
   return typeof value === "string" && value.trim() ? value : fallback;
+}
+
+function renderNumber(value: unknown, fallback: number) {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function renderEditableSectionShell(
+  rawProps: Record<string, unknown>,
+  defaults: { bgColor?: string; minHeight?: number },
+  className = "",
+) {
+  const bgColor = renderString(rawProps.bgColor, defaults.bgColor ?? "#ffffff");
+  const minHeight = renderNumber(rawProps.minHeight, defaults.minHeight ?? 420);
+
+  return (
+    <section
+      className={className}
+      style={{
+        background: bgColor,
+        minHeight,
+      }}
+    />
+  );
 }
 
 export function mergeSectionProps<TProps extends SectionPropsRecord>(
@@ -493,6 +560,7 @@ const sectionDefinitions = {
     category: "Social Proof",
     defaultProps: LOGO_STRIP_DEFAULTS,
     inspectorFields: [
+      ...EDITABLE_SECTION_FIELDS,
       { key: "theme", label: "Theme", type: "select", options: [
         { label: "Light", value: "light" },
         { label: "Muted", value: "muted" },
@@ -509,36 +577,17 @@ const sectionDefinitions = {
       const props = mergeSectionProps(LOGO_STRIP_DEFAULTS, rawProps);
       const muted = props.theme === "muted";
 
-      return (
-        <section className={cx("border-y", muted ? "border-slate-200 bg-slate-50" : "border-slate-100 bg-white")}>
-          <div className="mx-auto max-w-6xl px-6 py-10">
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">
-              {renderString(props.eyebrow, LOGO_STRIP_DEFAULTS.eyebrow)}
-            </p>
-            <p className="mt-3 text-lg font-medium tracking-tight text-slate-900">
-              {renderString(props.heading, LOGO_STRIP_DEFAULTS.heading)}
-            </p>
-            <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {[
-                props.logoOne,
-                props.logoTwo,
-                props.logoThree,
-                props.logoFour,
-                props.logoFive,
-              ].map((logo, index) => (
-                <div
-                  key={`${logo}-${index}`}
-                  className="flex h-16 items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 text-sm font-semibold uppercase tracking-[0.18em] text-slate-500"
-                >
-                  {renderString(logo, `Logo ${index + 1}`)}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
+      return renderEditableSectionShell(
+        props,
+        {
+          ...LOGO_STRIP_DEFAULTS,
+          bgColor: muted ? "#f8fafc" : "#ffffff",
+        },
+        cx("border-y", muted ? "border-slate-200" : "border-slate-100"),
       );
     },
-    getLayerTitle: () => "Logo strip",
+    getLayerTitle: (rawProps: LogoStripProps) =>
+      renderString(rawProps.sectionTitle, "Logo strip"),
   } satisfies SectionDefinition<LogoStripProps>,
   featureGrid: {
     id: "featureGrid",
@@ -546,6 +595,7 @@ const sectionDefinitions = {
     category: "Content",
     defaultProps: FEATURE_GRID_DEFAULTS,
     inspectorFields: [
+      ...EDITABLE_SECTION_FIELDS,
       { key: "theme", label: "Theme", type: "select", options: THEME_OPTIONS },
       { key: "eyebrow", label: "Eyebrow", type: "text" },
       { key: "heading", label: "Heading", type: "textarea" },
@@ -561,50 +611,17 @@ const sectionDefinitions = {
       const props = mergeSectionProps(FEATURE_GRID_DEFAULTS, rawProps);
       const dark = props.theme === "dark";
 
-      return (
-        <section className={cx(dark ? "bg-slate-950 text-white" : "bg-white text-slate-950")}>
-          <div className="mx-auto max-w-6xl px-6 py-16 md:py-20">
-            <div className="max-w-3xl">
-              <p className={cx("text-xs font-semibold uppercase tracking-[0.22em]", dark ? "text-slate-400" : "text-violet-600")}>
-                {renderString(props.eyebrow, FEATURE_GRID_DEFAULTS.eyebrow)}
-              </p>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight md:text-5xl">
-                {renderString(props.heading, FEATURE_GRID_DEFAULTS.heading)}
-              </h2>
-              <p className={cx("mt-4 text-base leading-8 md:text-lg", dark ? "text-slate-300" : "text-slate-600")}>
-                {renderString(props.body, FEATURE_GRID_DEFAULTS.body)}
-              </p>
-            </div>
-            <div className="mt-10 grid gap-5 md:grid-cols-3">
-              {[
-                [props.cardOneTitle, props.cardOneBody],
-                [props.cardTwoTitle, props.cardTwoBody],
-                [props.cardThreeTitle, props.cardThreeBody],
-              ].map(([title, body], index) => (
-                <article
-                  key={`${title}-${index}`}
-                  className={cx(
-                    "rounded-[24px] border p-6 shadow-[0_24px_80px_rgba(15,23,42,0.08)]",
-                    dark
-                      ? "border-white/10 bg-white/5"
-                      : "border-slate-200 bg-slate-50",
-                  )}
-                >
-                  <h3 className="text-xl font-semibold tracking-tight">
-                    {renderString(title, `Card ${index + 1}`)}
-                  </h3>
-                  <p className={cx("mt-3 text-sm leading-7", dark ? "text-slate-300" : "text-slate-600")}>
-                    {renderString(body, FEATURE_GRID_DEFAULTS.cardOneBody)}
-                  </p>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
+      return renderEditableSectionShell(
+        props,
+        {
+          ...FEATURE_GRID_DEFAULTS,
+          bgColor: dark ? "#020617" : "#ffffff",
+        },
+        dark ? "text-white" : "text-slate-950",
       );
     },
     getLayerTitle: (rawProps: FeatureGridProps) =>
-      renderString(rawProps.heading, FEATURE_GRID_DEFAULTS.heading),
+      renderString(rawProps.sectionTitle, renderString(rawProps.heading, FEATURE_GRID_DEFAULTS.heading)),
   } satisfies SectionDefinition<FeatureGridProps>,
   testimonial: {
     id: "testimonial",
@@ -612,6 +629,7 @@ const sectionDefinitions = {
     category: "Social Proof",
     defaultProps: TESTIMONIAL_DEFAULTS,
     inspectorFields: [
+      ...EDITABLE_SECTION_FIELDS,
       { key: "theme", label: "Theme", type: "select", options: THEME_OPTIONS },
       { key: "eyebrow", label: "Eyebrow", type: "text" },
       { key: "quote", label: "Quote", type: "textarea" },
@@ -622,36 +640,17 @@ const sectionDefinitions = {
       const props = mergeSectionProps(TESTIMONIAL_DEFAULTS, rawProps);
       const dark = props.theme === "dark";
 
-      return (
-        <section className={cx(dark ? "bg-[#0f172a] text-white" : "bg-slate-50 text-slate-950")}>
-          <div className="mx-auto max-w-4xl px-6 py-16">
-            <div
-              className={cx(
-                "rounded-[28px] border p-8 shadow-[0_24px_90px_rgba(15,23,42,0.08)] md:p-10",
-                dark ? "border-white/10 bg-white/5" : "border-slate-200 bg-white",
-              )}
-            >
-              <p className={cx("text-xs font-semibold uppercase tracking-[0.22em]", dark ? "text-slate-400" : "text-violet-600")}>
-                {renderString(props.eyebrow, TESTIMONIAL_DEFAULTS.eyebrow)}
-              </p>
-              <p className="mt-5 text-2xl font-medium leading-[1.55] tracking-tight md:text-3xl">
-                &ldquo;{renderString(props.quote, TESTIMONIAL_DEFAULTS.quote)}&rdquo;
-              </p>
-              <div className="mt-8">
-                <p className="text-base font-semibold">
-                  {renderString(props.name, TESTIMONIAL_DEFAULTS.name)}
-                </p>
-                <p className={cx("mt-1 text-sm", dark ? "text-slate-300" : "text-slate-600")}>
-                  {renderString(props.role, TESTIMONIAL_DEFAULTS.role)}
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
+      return renderEditableSectionShell(
+        props,
+        {
+          ...TESTIMONIAL_DEFAULTS,
+          bgColor: dark ? "#0f172a" : "#f8fafc",
+        },
+        dark ? "text-white" : "text-slate-950",
       );
     },
     getLayerTitle: (rawProps: TestimonialProps) =>
-      renderString(rawProps.name, TESTIMONIAL_DEFAULTS.name),
+      renderString(rawProps.sectionTitle, renderString(rawProps.name, TESTIMONIAL_DEFAULTS.name)),
   } satisfies SectionDefinition<TestimonialProps>,
   ctaBand: {
     id: "ctaBand",
@@ -659,6 +658,7 @@ const sectionDefinitions = {
     category: "Conversion",
     defaultProps: CTA_BAND_DEFAULTS,
     inspectorFields: [
+      ...EDITABLE_SECTION_FIELDS,
       { key: "theme", label: "Theme", type: "select", options: [
         { label: "Violet", value: "violet" },
         { label: "Dark", value: "dark" },
@@ -672,35 +672,17 @@ const sectionDefinitions = {
       const props = mergeSectionProps(CTA_BAND_DEFAULTS, rawProps);
       const violet = props.theme === "violet";
 
-      return (
-        <section
-          className={cx(
-            violet
-              ? "bg-[linear-gradient(135deg,#7c3aed,#2563eb)] text-white"
-              : "bg-slate-950 text-white",
-          )}
-        >
-          <div className="mx-auto max-w-5xl px-6 py-16 text-center md:py-20">
-            <h2 className="text-3xl font-semibold tracking-tight md:text-5xl">
-              {renderString(props.heading, CTA_BAND_DEFAULTS.heading)}
-            </h2>
-            <p className="mx-auto mt-4 max-w-3xl text-base leading-8 text-white/78 md:text-lg">
-              {renderString(props.body, CTA_BAND_DEFAULTS.body)}
-            </p>
-            <div className="mt-8">
-              <a
-                className="inline-flex items-center justify-center rounded-full bg-white px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-slate-100"
-                href={renderLink(props.buttonHref)}
-              >
-                {renderString(props.buttonLabel, CTA_BAND_DEFAULTS.buttonLabel)}
-              </a>
-            </div>
-          </div>
-        </section>
+      return renderEditableSectionShell(
+        props,
+        {
+          ...CTA_BAND_DEFAULTS,
+          bgColor: violet ? "linear-gradient(135deg,#7c3aed,#2563eb)" : "#020617",
+        },
+        "text-white",
       );
     },
     getLayerTitle: (rawProps: CtaBandProps) =>
-      renderString(rawProps.heading, CTA_BAND_DEFAULTS.heading),
+      renderString(rawProps.sectionTitle, renderString(rawProps.heading, CTA_BAND_DEFAULTS.heading)),
   } satisfies SectionDefinition<CtaBandProps>,
   footer: {
     id: "footer",
@@ -708,6 +690,7 @@ const sectionDefinitions = {
     category: "Footer",
     defaultProps: FOOTER_DEFAULTS,
     inspectorFields: [
+      ...EDITABLE_SECTION_FIELDS,
       { key: "theme", label: "Theme", type: "select", options: THEME_OPTIONS },
       { key: "brand", label: "Brand", type: "text" },
       { key: "body", label: "Body", type: "textarea" },
@@ -722,39 +705,31 @@ const sectionDefinitions = {
       const props = mergeSectionProps(FOOTER_DEFAULTS, rawProps);
       const dark = props.theme === "dark";
 
-      return (
-        <footer className={cx(dark ? "bg-[#020617] text-white" : "bg-slate-100 text-slate-950")}>
-          <div className="mx-auto grid max-w-6xl gap-8 px-6 py-10 md:grid-cols-[1fr_auto] md:items-end">
-            <div>
-              <p className="text-lg font-semibold tracking-tight">
-                {renderString(props.brand, FOOTER_DEFAULTS.brand)}
-              </p>
-              <p className={cx("mt-3 max-w-2xl text-sm leading-7", dark ? "text-slate-300" : "text-slate-600")}>
-                {renderString(props.body, FOOTER_DEFAULTS.body)}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-4 text-sm">
-              {[
-                [props.linkOneLabel, props.linkOneHref],
-                [props.linkTwoLabel, props.linkTwoHref],
-                [props.linkThreeLabel, props.linkThreeHref],
-              ].map(([label, href], index) => (
-                <a
-                  key={`${label}-${index}`}
-                  className={cx(dark ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-950")}
-                  href={renderLink(href)}
-                >
-                  {renderString(label, `Link ${index + 1}`)}
-                </a>
-              ))}
-            </div>
-          </div>
-        </footer>
+      return renderEditableSectionShell(
+        props,
+        {
+          ...FOOTER_DEFAULTS,
+          bgColor: dark ? "#020617" : "#f1f5f9",
+        },
+        dark ? "text-white" : "text-slate-950",
       );
     },
     getLayerTitle: (rawProps: FooterProps) =>
-      renderString(rawProps.brand, FOOTER_DEFAULTS.brand),
+      renderString(rawProps.sectionTitle, renderString(rawProps.brand, FOOTER_DEFAULTS.brand)),
   } satisfies SectionDefinition<FooterProps>,
+  custom: {
+    id: "custom",
+    label: "Custom Section",
+    category: "Custom",
+    defaultProps: CUSTOM_SECTION_DEFAULTS,
+    inspectorFields: EDITABLE_SECTION_FIELDS,
+    render: (rawProps: CustomSectionProps) => {
+      const props = mergeSectionProps(CUSTOM_SECTION_DEFAULTS, rawProps);
+      return renderEditableSectionShell(props, CUSTOM_SECTION_DEFAULTS);
+    },
+    getLayerTitle: (rawProps: CustomSectionProps) =>
+      renderString(rawProps.sectionTitle, CUSTOM_SECTION_DEFAULTS.sectionTitle),
+  } satisfies SectionDefinition<CustomSectionProps>,
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

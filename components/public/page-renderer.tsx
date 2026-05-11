@@ -1,4 +1,5 @@
 import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-registry";
+import { createSectionSeedElements } from "@/lib/pages/source";
 import type {
   PageDocument,
   FreeElement,
@@ -333,7 +334,12 @@ export function PageRenderer({
               return null;
             }
             const label = definition.getLayerTitle(props);
-            const scoped = [...(sectionedElements.get(section.id) ?? [])].sort(
+            const storedScoped = sectionedElements.get(section.id) ?? [];
+            const fallbackScoped =
+              storedScoped.length === 0 && section.type !== "navbar" && section.type !== "hero"
+                ? createSectionSeedElements(section, 1440)
+                : [];
+            const scoped = [...storedScoped, ...fallbackScoped].sort(
               (a, b) => a.zIndex - b.zIndex,
             );
             const elementViewport = mode === "admin-frame" ? viewport : undefined;

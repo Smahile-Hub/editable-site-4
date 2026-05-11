@@ -49,17 +49,18 @@ import type {
 import { toV3Source } from "@/lib/pages/types";
 import {
   createElement,
+  createEditableSectionQuickAddElement,
   createHeroSeedElements,
   createNavbarMobileBarElement,
-  createNavbarSeedElements,
   createSectionInstance,
+  createSectionSeedElements,
   createTextElement,
 } from "@/lib/pages/source";
 import type {
+  EditableSectionItemKind,
   HeroSeedConfig,
   HeroSeedPreset,
   NavbarMobileBarItemKind,
-  NavbarSeedConfig,
 } from "@/lib/pages/source";
 import { getSectionDefinition, mergeSectionProps } from "@/lib/pages/section-registry";
 import type { SectionTypeId } from "@/lib/pages/types";
@@ -184,25 +185,6 @@ function readStringProp(props: Record<string, unknown>, key: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function buildNavbarSeedConfig(props: Record<string, unknown>): NavbarSeedConfig {
-  const links = NAVBAR_LINK_SLOTS.map(({ labelKey, hrefKey }) => {
-    const label = readStringProp(props, labelKey);
-    if (!label) return null;
-    return {
-      label,
-      href: readStringProp(props, hrefKey) || "#",
-    };
-  }).filter((link): link is NonNullable<typeof link> => link !== null);
-
-  return {
-    brandHref: "/",
-    brandLabel: readStringProp(props, "brand") || "Brand",
-    ctaHref: readStringProp(props, "ctaHref") || "#",
-    ctaLabel: readStringProp(props, "ctaLabel") || "Get started",
-    links,
-  };
-}
-
 function buildHeroSeedConfig(props: Record<string, unknown>): HeroSeedConfig {
   return {
     eyebrow: readStringProp(props, "eyebrow") || "New release",
@@ -306,31 +288,17 @@ function ensureSectionSeedElements(
   let nextElements = source.elements;
 
   for (const section of source.sections) {
-    if (section.type === "navbar" && !hasDesktopScopedElements(section.id, nextElements)) {
-      const seeds = createNavbarSeedElements(
-        section.id,
-        frameWidth,
-        buildNavbarSeedConfig(section.props),
-      ).map((element, index) => ({
+    const needsSeeds = section.type === "navbar"
+      ? !hasDesktopScopedElements(section.id, nextElements)
+      : !hasSectionScopedElements(section.id, nextElements);
+
+    if (needsSeeds) {
+      const seeds = createSectionSeedElements(section, frameWidth).map((element, index) => ({
         ...element,
         zIndex: maxZIndex + index + 1,
       }));
 
-      maxZIndex += seeds.length;
-      nextElements = [...nextElements, ...seeds];
-      changed = true;
-    }
-
-    if (section.type === "hero" && !hasSectionScopedElements(section.id, nextElements)) {
-      const seeds = createHeroSeedElements(
-        section.id,
-        frameWidth,
-        buildHeroSeedConfig(section.props),
-      ).map((element, index) => ({
-        ...element,
-        zIndex: maxZIndex + index + 1,
-      }));
-
+      if (seeds.length === 0) continue;
       maxZIndex += seeds.length;
       nextElements = [...nextElements, ...seeds];
       changed = true;
@@ -1843,6 +1811,8 @@ function SectionInspector({
   onAddNavbarLink,
   onAddNavbarMobileItem,
   onAddHeroItem,
+  onAddSectionItem,
+  onSeedSection,
   onSeedHero,
 }: {
   section: PageSectionInstance;
@@ -1862,6 +1832,11 @@ function SectionInspector({
     sectionId: string,
     kind: "text" | "button" | "image" | "shape",
   ) => void;
+  onAddSectionItem: (
+    sectionId: string,
+    kind: EditableSectionItemKind,
+  ) => void;
+  onSeedSection: (sectionId: string) => void;
   onSeedHero: (sectionId: string, preset?: HeroSeedPreset) => void;
 }) {
   const definition = getSectionDefinition(section.type);
@@ -1883,6 +1858,13 @@ function SectionInspector({
     button: heroElements.filter((el) => el.type === "button").length,
     image: heroElements.filter((el) => el.type === "image").length,
     shape: heroElements.filter((el) => el.type === "rectangle").length,
+  };
+  const editableSectionElements = currentElements.filter((el) => el.sectionId === section.id);
+  const editableSectionElementCounts = {
+    text: editableSectionElements.filter((el) => el.type === "text").length,
+    button: editableSectionElements.filter((el) => el.type === "button").length,
+    image: editableSectionElements.filter((el) => el.type === "image").length,
+    shape: editableSectionElements.filter((el) => el.type === "rectangle").length,
   };
   const clipChildren = props.clipChildren !== false;
   const selectedLinkSlot =
@@ -2227,6 +2209,63 @@ function SectionInspector({
                 type="button"
               >
                 Seed starter hero
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {section.type !== "navbar" && section.type !== "hero" && (
+        <div className="space-y-3 rounded-2xl border border-[#4d8dff]/20 bg-[#4d8dff]/7 p-3">
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8db6ff]">
+                Editable section
+              </p>
+              <p className="mt-1 text-xs leading-5 text-slate-300">
+                This section is built from real canvas layers. Select a layer to edit text, style, links, size, and viewport placement.
+              </p>
+            </div>
+            <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-300">
+              {activeViewport}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            Elements: {editableSectionElements.length} | Text {editableSectionElementCounts.text} | Buttons {editableSectionElementCounts.button} | Images {editableSectionElementCounts.image} | Shapes {editableSectionElementCounts.shape}
+          </p>
+          <div className="rounded-2xl border border-white/10 bg-[#0b1220] p-3">
+            <p className="text-[11px] leading-5 text-slate-400">
+              Add more layers directly inside this section, then drag and tune them for <span className="font-semibold text-slate-200">{activeViewport}</span>.
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {([
+                { kind: "text", label: "Add text" },
+                { kind: "button", label: "Add button" },
+                { kind: "image", label: "Add image" },
+                { kind: "shape", label: "Add shape" },
+              ] as const).map((item) => (
+                <button
+                  key={item.kind}
+                  className="rounded-xl border border-[#4d8dff]/35 bg-[#4d8dff]/12 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#4d8dff]/22"
+                  onClick={() => onAddSectionItem(section.id, item.kind)}
+                  type="button"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {editableSectionElements.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-[#4d8dff]/35 bg-[#0b1220] p-3">
+              <p className="text-xs leading-5 text-slate-300">
+                This section is empty. Add starter layers, then edit or delete anything you do not need.
+              </p>
+              <button
+                className="mt-3 rounded-xl border border-[#4d8dff]/35 bg-[#4d8dff]/12 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#4d8dff]/22"
+                onClick={() => onSeedSection(section.id)}
+                type="button"
+              >
+                Add starter layers
               </button>
             </div>
           )}
@@ -3494,6 +3533,71 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     }
   }
 
+  function handleSeedSection(sectionId: string) {
+    if (!selectedPageId) return;
+    let seededElementId: string | null = null;
+
+    updatePageSource(selectedPageId, (s) => {
+      const section = s.sections.find((sec) => sec.id === sectionId);
+      if (!section || section.type === "navbar" || section.type === "hero") return s;
+
+      const seeds = createSectionSeedElements(section, DEFAULT_FRAME_WIDTH).map((el, index) => ({
+        ...el,
+        zIndex: Math.max(0, ...s.elements.map((existing) => existing.zIndex)) + index + 1,
+      }));
+      seededElementId = seeds[0]?.id ?? null;
+
+      return {
+        ...s,
+        elements: [...s.elements, ...seeds],
+      };
+    });
+
+    if (seededElementId) {
+      setSelectedElementId(seededElementId);
+      setSelectedSectionId(null);
+      setSelectedSectionSubTarget(null);
+    }
+  }
+
+  function handleAddSectionItem(
+    sectionId: string,
+    kind: EditableSectionItemKind,
+  ) {
+    if (!selectedPageId) return;
+    let createdElementId: string | null = null;
+
+    updatePageSource(selectedPageId, (s) => {
+      const section = s.sections.find((sec) => sec.id === sectionId);
+      if (!section || section.type === "navbar" || section.type === "hero") return s;
+      const existingCount = s.elements.filter((el) => el.sectionId === sectionId).length;
+      const newElement = createEditableSectionQuickAddElement(
+        sectionId,
+        DEFAULT_FRAME_WIDTH,
+        kind,
+        existingCount,
+      );
+      createdElementId = newElement.id;
+
+      return {
+        ...s,
+        elements: [
+          ...s.elements,
+          {
+            ...newElement,
+            zIndex: Math.max(0, ...s.elements.map((el) => el.zIndex)) + 1,
+          },
+        ],
+      };
+    });
+
+    if (createdElementId) {
+      setSelectedElementId(createdElementId);
+      setSelectedSectionId(null);
+      setSelectedSectionSubTarget(null);
+    }
+  }
+
   function insertSection(type: SectionTypeId, position: "above" | "below" | "end") {
     if (!selectedPageId) return;
     if (type === "navbar" && currentSource?.sections.some((existing) => existing.type === "navbar")) {
@@ -3513,35 +3617,12 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
         nextSections = [...s.sections.slice(0, idx + 1), section, ...s.sections.slice(idx + 1)];
       }
 
-      // Navbar: auto-seed logo + nav links + CTA as canvas elements
-      let nextElements = s.elements;
-      if (type === "navbar") {
-        const frameW = DEFAULT_FRAME_WIDTH;
-        const maxZ   = s.elements.length > 0 ? Math.max(...s.elements.map((e) => e.zIndex)) : 0;
-        const seeds  = createNavbarSeedElements(
-          section.id,
-          frameW,
-          buildNavbarSeedConfig(section.props),
-        ).map((el, i) => ({
-          ...el,
-          zIndex: maxZ + i + 1,
-        }));
-        nextElements = [...s.elements, ...seeds];
-      }
-
-      if (type === "hero") {
-        const frameW = DEFAULT_FRAME_WIDTH;
-        const maxZ   = s.elements.length > 0 ? Math.max(...s.elements.map((e) => e.zIndex)) : 0;
-        const seeds  = createHeroSeedElements(
-          section.id,
-          frameW,
-          buildHeroSeedConfig(section.props),
-        ).map((el, i) => ({
-          ...el,
-          zIndex: maxZ + i + 1,
-        }));
-        nextElements = [...s.elements, ...seeds];
-      }
+      const maxZ = s.elements.length > 0 ? Math.max(...s.elements.map((e) => e.zIndex)) : 0;
+      const seeds = createSectionSeedElements(section, DEFAULT_FRAME_WIDTH).map((el, i) => ({
+        ...el,
+        zIndex: maxZ + i + 1,
+      }));
+      const nextElements = [...s.elements, ...seeds];
 
       return { ...s, sections: nextSections, elements: nextElements };
     });
@@ -4879,6 +4960,8 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                 onAddNavbarLink={handleAddNavbarLink}
                 onAddNavbarMobileItem={handleAddNavbarMobileItem}
                 onAddHeroItem={handleAddHeroItem}
+                onAddSectionItem={handleAddSectionItem}
+                onSeedSection={handleSeedSection}
                 onSeedHero={handleSeedHero}
               />
             )}
