@@ -4,6 +4,12 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import type { PageSummary } from "@/lib/pages/types";
+import {
+  assertWritableStorageConfigured,
+  isBlobJsonStorageEnabled,
+  readJsonBlob,
+  writeJsonBlob,
+} from "@/lib/storage/blob-json";
 
 import {
   DEFAULT_EDITOR_CAMERA,
@@ -24,6 +30,7 @@ const WORKSPACE_STORAGE_FILE = path.join(
   WORKSPACE_STORAGE_DIR,
   "workspace.json",
 );
+const WORKSPACE_BLOB_PATH = "editor/workspace.json";
 
 const FRAME_WIDTH = getFrameWidthForViewport("desktop");
 const FRAME_HEIGHT = DEFAULT_FRAME_HEIGHT;
@@ -196,25 +203,60 @@ function parseWorkspaceDocument(value: unknown): EditorWorkspaceDocument | null 
 }
 
 async function writeWorkspace(workspace: EditorWorkspaceDocument) {
+  if (isBlobJsonStorageEnabled()) {
+    await writeJsonBlob(WORKSPACE_BLOB_PATH, workspace);
+    return;
+  }
+
+  assertWritableStorageConfigured();
   const temporaryPath = `${WORKSPACE_STORAGE_FILE}.${process.pid}.${Date.now()}.tmp`;
 
   await fs.writeFile(temporaryPath, JSON.stringify(workspace, null, 2), "utf8");
   await fs.rename(temporaryPath, WORKSPACE_STORAGE_FILE);
 }
 
-async function readWorkspace() {
+async function readWorkspaceFile() {
   const source = await fs.readFile(WORKSPACE_STORAGE_FILE, "utf8");
   return parseWorkspaceDocument(JSON.parse(source) as unknown);
+}
+
+async function readWorkspaceBlob() {
+  const parsed = await readJsonBlob(WORKSPACE_BLOB_PATH);
+  return parsed ? parseWorkspaceDocument(parsed) : null;
+}
+
+async function readWorkspace() {
+  return isBlobJsonStorageEnabled()
+    ? readWorkspaceBlob()
+    : readWorkspaceFile();
+}
+
+async function getInitialWorkspace(pages: PageSummary[]) {
+  const bundledWorkspace = await readWorkspaceFile().catch(() => null);
+  return bundledWorkspace
+    ? reconcileWorkspace(bundledWorkspace, pages)
+    : createDefaultWorkspace(pages);
 }
 
 async function ensureWorkspaceReady(pages: PageSummary[]) {
   if (!initializeWorkspacePromise) {
     initializeWorkspacePromise = (async () => {
+      if (isBlobJsonStorageEnabled()) {
+        const workspace = await readWorkspaceBlob().catch(() => null);
+
+        if (!workspace) {
+          await writeWorkspace(await getInitialWorkspace(pages));
+        }
+
+        return;
+      }
+
       await fs.mkdir(WORKSPACE_STORAGE_DIR, { recursive: true });
 
       try {
         await fs.access(WORKSPACE_STORAGE_FILE);
       } catch {
+        assertWritableStorageConfigured();
         await writeWorkspace(createDefaultWorkspace(pages));
       }
     })();

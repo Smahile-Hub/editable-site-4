@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { assertAdminApiRequest } from "@/lib/auth/admin-api";
+import { assertAdminApiRequest, errorJson } from "@/lib/auth/admin-api";
 import { workspaceStore } from "@/lib/editor/workspace-store";
 import type {
   EditorCamera,
   EditorFrameLayout,
   EditorWorkspaceDocument,
+  FrameViewportPreset,
 } from "@/lib/editor/types";
 import { pageStore } from "@/lib/pages/page-store";
 
@@ -26,6 +27,10 @@ function isValidCamera(value: unknown): value is EditorCamera {
   );
 }
 
+function isFrameViewportPreset(value: unknown): value is FrameViewportPreset {
+  return value === "desktop" || value === "tablet" || value === "mobile";
+}
+
 function isValidFrame(value: unknown): value is EditorFrameLayout {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return false;
@@ -44,7 +49,7 @@ function isValidFrame(value: unknown): value is EditorFrameLayout {
     Number.isFinite(frame.height) &&
     typeof frame.zIndex === "number" &&
     Number.isFinite(frame.zIndex) &&
-    frame.viewport === "desktop"
+    isFrameViewportPreset(frame.viewport)
   );
 }
 
@@ -114,8 +119,12 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  const pages = await pageStore.listPages();
-  const savedWorkspace = await workspaceStore.saveWorkspace(workspace, pages);
+  try {
+    const pages = await pageStore.listPages();
+    const savedWorkspace = await workspaceStore.saveWorkspace(workspace, pages);
 
-  return NextResponse.json({ workspace: savedWorkspace });
+    return NextResponse.json({ workspace: savedWorkspace });
+  } catch (error) {
+    return errorJson(error, 400);
+  }
 }

@@ -10,6 +10,14 @@ import {
   isPageDocument,
   isValidPageSource,
 } from "@/lib/pages/validation";
+import {
+  assertWritableStorageConfigured,
+  deleteJsonBlobs,
+  isBlobJsonStorageEnabled,
+  listJsonBlobPathnames,
+  readJsonBlob,
+  writeJsonBlob,
+} from "@/lib/storage/blob-json";
 
 import { assertSlugAllowed, normalizeSlug } from "./slug";
 import type {
@@ -37,6 +45,7 @@ export interface PageStore {
 }
 
 const CONTENT_STORAGE_DIR = path.join(process.cwd(), "data", "pages");
+const CONTENT_BLOB_PREFIX = "pages/";
 
 let initializeStorePromise: Promise<void> | null = null;
 
@@ -59,6 +68,10 @@ function pagePathFor(id: string) {
   return path.join(CONTENT_STORAGE_DIR, `${id}.json`);
 }
 
+function pageBlobPathFor(id: string) {
+  return `${CONTENT_BLOB_PREFIX}${id}.json`;
+}
+
 async function writeJsonFile(filePath: string, value: unknown) {
   const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
 
@@ -66,11 +79,21 @@ async function writeJsonFile(filePath: string, value: unknown) {
   await fs.rename(temporaryPath, filePath);
 }
 
+async function writePageBlob(page: PageDocument) {
+  await writeJsonBlob(pageBlobPathFor(page.id), page);
+}
+
 async function writePage(page: PageDocument) {
+  if (isBlobJsonStorageEnabled()) {
+    await writePageBlob(page);
+    return;
+  }
+
+  assertWritableStorageConfigured();
   await writeJsonFile(pagePathFor(page.id), page);
 }
 
-async function readPage(filePath: string) {
+async function readPageFile(filePath: string) {
   const source = await fs.readFile(filePath, "utf8");
   const parsed = JSON.parse(source) as unknown;
 
@@ -81,7 +104,39 @@ async function readPage(filePath: string) {
   return parsed;
 }
 
-async function resetToSeedPages(pageFiles: string[]) {
+async function readPageBlob(blobPath: string) {
+  const parsed = await readJsonBlob(blobPath);
+
+  if (!parsed || !isPageDocument(parsed)) {
+    throw new Error(`Invalid page document at ${blobPath}.`);
+  }
+
+  return parsed;
+}
+
+async function listLocalPageFiles() {
+  const entries = await fs.readdir(CONTENT_STORAGE_DIR, {
+    withFileTypes: true,
+  });
+
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+    .map((entry) => path.join(CONTENT_STORAGE_DIR, entry.name));
+}
+
+async function getSeedPagesFromLocalFiles() {
+  const pageFiles = await listLocalPageFiles().catch(() => []);
+  const parsedPages = await Promise.allSettled(
+    pageFiles.map((filePath) => readPageFile(filePath)),
+  );
+  const pages = parsedPages.flatMap((result) =>
+    result.status === "fulfilled" ? [result.value] : [],
+  );
+
+  return pages.length ? pages : createSeedPages();
+}
+
+async function resetLocalToSeedPages(pageFiles: string[]) {
   await Promise.all(
     pageFiles.map(async (filePath) => {
       await fs.unlink(filePath).catch(() => undefined);
@@ -92,49 +147,92 @@ async function resetToSeedPages(pageFiles: string[]) {
   await Promise.all(seededPages.map((page) => writePage(page)));
 }
 
+async function seedBlobPages() {
+  const seededPages = await getSeedPagesFromLocalFiles();
+  await Promise.all(seededPages.map((page) => writePageBlob(page)));
+}
+
+async function resetBlobToSeedPages(blobPaths: string[]) {
+  await deleteJsonBlobs(blobPaths);
+  await seedBlobPages();
+}
+
+async function ensureBlobStoreReady() {
+  const pagePaths = await listJsonBlobPathnames(CONTENT_BLOB_PREFIX);
+
+  if (!pagePaths.length) {
+    await seedBlobPages();
+    return;
+  }
+
+  const parsedPages = await Promise.allSettled(
+    pagePaths.map((blobPath) => readPageBlob(blobPath)),
+  );
+  const hasInvalidPage = parsedPages.some(
+    (result) => result.status === "rejected",
+  );
+
+  if (hasInvalidPage) {
+    await resetBlobToSeedPages(pagePaths);
+  }
+}
+
+async function ensureFileStoreReady() {
+  await fs.mkdir(CONTENT_STORAGE_DIR, { recursive: true });
+
+  const pageFiles = await listLocalPageFiles();
+
+  if (!pageFiles.length) {
+    assertWritableStorageConfigured();
+    const seededPages = createSeedPages();
+    await Promise.all(seededPages.map((page) => writePage(page)));
+    return;
+  }
+
+  const parsedPages = await Promise.allSettled(
+    pageFiles.map((filePath) => readPageFile(filePath)),
+  );
+  const hasInvalidPage = parsedPages.some(
+    (result) => result.status === "rejected",
+  );
+
+  if (hasInvalidPage) {
+    assertWritableStorageConfigured();
+    await resetLocalToSeedPages(pageFiles);
+  }
+}
+
 async function ensureStoreReady() {
   if (!initializeStorePromise) {
     initializeStorePromise = (async () => {
-      await fs.mkdir(CONTENT_STORAGE_DIR, { recursive: true });
-
-      const entries = await fs.readdir(CONTENT_STORAGE_DIR, {
-        withFileTypes: true,
-      });
-      const pageFiles = entries
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-        .map((entry) => path.join(CONTENT_STORAGE_DIR, entry.name));
-
-      if (!pageFiles.length) {
-        const seededPages = createSeedPages();
-        await Promise.all(seededPages.map((page) => writePage(page)));
+      if (isBlobJsonStorageEnabled()) {
+        await ensureBlobStoreReady();
         return;
       }
 
-      const parsedPages = await Promise.allSettled(
-        pageFiles.map((filePath) => readPage(filePath)),
-      );
-      const hasInvalidPage = parsedPages.some(
-        (result) => result.status === "rejected",
-      );
-
-      if (hasInvalidPage) {
-        await resetToSeedPages(pageFiles);
-      }
+      await ensureFileStoreReady();
     })();
   }
 
   await initializeStorePromise;
 }
 
+async function readAllBlobPages() {
+  const pagePaths = await listJsonBlobPathnames(CONTENT_BLOB_PREFIX);
+  return Promise.all(pagePaths.map((blobPath) => readPageBlob(blobPath)));
+}
+
+async function readAllFilePages() {
+  const pageFiles = await listLocalPageFiles();
+  return Promise.all(pageFiles.map((filePath) => readPageFile(filePath)));
+}
+
 async function readAllPages() {
   await ensureStoreReady();
 
-  const entries = await fs.readdir(CONTENT_STORAGE_DIR, { withFileTypes: true });
-  const pageFiles = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-    .map((entry) => path.join(CONTENT_STORAGE_DIR, entry.name));
-
-  const pages = await Promise.all(pageFiles.map((filePath) => readPage(filePath)));
+  const pages = isBlobJsonStorageEnabled()
+    ? await readAllBlobPages()
+    : await readAllFilePages();
 
   return pages.sort((left, right) => {
     if (left.slug === "home") {
@@ -192,7 +290,11 @@ export const pageStore: PageStore = {
     await ensureStoreReady();
 
     try {
-      return await readPage(pagePathFor(id));
+      if (isBlobJsonStorageEnabled()) {
+        return await readPageBlob(pageBlobPathFor(id));
+      }
+
+      return await readPageFile(pagePathFor(id));
     } catch {
       return null;
     }
@@ -290,10 +392,18 @@ export const pageStore: PageStore = {
   async deletePage(id) {
     await ensureStoreReady();
 
-    try {
-      await fs.unlink(pagePathFor(id));
-    } catch {
+    const existingPage = await this.getPageById(id);
+
+    if (!existingPage) {
       throw new Error("Page not found.");
     }
+
+    if (isBlobJsonStorageEnabled()) {
+      await deleteJsonBlobs([pageBlobPathFor(id)]);
+      return;
+    }
+
+    assertWritableStorageConfigured();
+    await fs.unlink(pagePathFor(id));
   },
 };
