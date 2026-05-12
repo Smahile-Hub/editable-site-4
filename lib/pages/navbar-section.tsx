@@ -837,7 +837,7 @@ export function NavbarSection(rawProps: NavbarProps) {
           top: resolvedHamburgerY,
           display: isAutoViewport ? "flex" : isMobileViewport ? "flex" : "none",
           alignItems: "center",
-          zIndex: 40,
+          zIndex: 10001,
           border: controlOutline,
           borderRadius: Math.max(12, Number(p.hamburgerButtonRadius)),
         }}
@@ -901,7 +901,7 @@ export function NavbarSection(rawProps: NavbarProps) {
             borderRadius: Number(p.mobileMenuBorderRadius),
             padding: `${Number(p.mobileMenuPaddingY)}px ${Number(p.mobileMenuPaddingX)}px`,
             boxShadow: p.mobileMenuShadow,
-            zIndex: 35,
+            zIndex: 10000,
             display: isAutoViewport ? undefined : isMobileViewport ? "block" : "none",
             outline:
               isEditorPreview && editor?.selected && editor.isSelectTool

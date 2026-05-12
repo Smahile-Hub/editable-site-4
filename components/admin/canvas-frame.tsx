@@ -395,6 +395,8 @@ function SectionWrapper({
   const definition = getSectionDefinition(section.type);
   const props = mergeSectionProps(definition.defaultProps, section.props);
   const label = definition.getLayerTitle(props);
+  const clipChildren =
+    section.type === "navbar" ? false : props.clipChildren !== false;
   if (props.visible === false) {
     return null;
   }
@@ -403,7 +405,7 @@ function SectionWrapper({
     <div
       className={cn(
         "relative transition-[outline]",
-        props.clipChildren === false ? "overflow-visible" : "overflow-hidden",
+        clipChildren ? "overflow-hidden" : "overflow-visible",
         isSelected
           ? "outline outline-2 outline-[#4d8dff]"
           : "outline outline-0 outline-[#4d8dff]",

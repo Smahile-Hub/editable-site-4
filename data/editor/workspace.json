@@ -1,57 +1,57 @@
 {
   "version": 1,
   "camera": {
-    "x": -141.34031562526184,
-    "y": 67.35841195754261,
-    "zoom": 0.5265646272120431
+    "x": 536.4533890126613,
+    "y": 44.428811381888295,
+    "zoom": 0.2224753892330141
   },
   "frames": {
-    "e4c313ae-eca1-4602-8606-77880cc14ab2": {
-      "x": -250.97732582810295,
-      "y": 95.4305279106633,
+    "dog-shop-home": {
+      "x": 120,
+      "y": 120,
       "width": 1440,
-      "height": 3065,
-      "zIndex": 21,
+      "height": 4134,
+      "zIndex": 7,
       "viewport": "desktop"
     },
-    "3fcaa480-3f57-4169-8844-8beaf2e2e644": {
-      "x": 1538.1648963340851,
-      "y": 218.47702400973304,
+    "dog-shop-grooming": {
+      "x": 1900,
+      "y": 160,
       "width": 1440,
-      "height": 960,
-      "zIndex": 15,
+      "height": 2774,
+      "zIndex": 10,
       "viewport": "desktop"
     },
-    "d49e023b-8eb6-4e10-a2c2-bc160ca8d25b": {
+    "dog-shop-membership": {
       "x": 3580,
       "y": 160,
       "width": 1440,
-      "height": 1401,
-      "zIndex": 3,
+      "height": 2284,
+      "zIndex": 11,
       "viewport": "desktop"
     },
-    "2e92715b-5bdc-447b-9875-21c7dd52cfca": {
-      "x": 220,
-      "y": 1340,
+    "dog-shop-shop": {
+      "x": -1566.6668701171875,
+      "y": 713.3331298828125,
       "width": 1440,
-      "height": 960,
-      "zIndex": 4,
+      "height": 2464,
+      "zIndex": 13,
       "viewport": "desktop"
     },
-    "7001e9e9-3420-41e3-85fb-9d50402d1176": {
-      "x": 1761.2703952383565,
-      "y": 1958.3981403303817,
+    "dog-shop-visit": {
+      "x": 5152.953179912803,
+      "y": 330.015274094947,
       "width": 1440,
-      "height": 960,
-      "zIndex": 20,
+      "height": 2124,
+      "zIndex": 12,
       "viewport": "desktop"
     }
   },
   "pageOrder": [
-    "e4c313ae-eca1-4602-8606-77880cc14ab2",
-    "3fcaa480-3f57-4169-8844-8beaf2e2e644",
-    "d49e023b-8eb6-4e10-a2c2-bc160ca8d25b",
-    "2e92715b-5bdc-447b-9875-21c7dd52cfca",
-    "7001e9e9-3420-41e3-85fb-9d50402d1176"
+    "dog-shop-home",
+    "dog-shop-grooming",
+    "dog-shop-membership",
+    "dog-shop-shop",
+    "dog-shop-visit"
   ]
 }

@@ -1254,11 +1254,11 @@ function ElementInspector({
 
   const viewportOverride = element.responsive?.[viewport];
   const currentX = element.sectionId
-    ? ((viewportOverride?.xPct ?? element.xPct ?? element.x / frameWidth) * 100)
+    ? Math.round((viewportOverride?.xPct ?? element.xPct ?? element.x / frameWidth) * frameWidth)
     : (viewportOverride?.x ?? element.x);
   const currentY = viewportOverride?.y ?? element.y;
   const currentWidth = element.sectionId
-    ? ((viewportOverride?.widthPct ?? element.widthPct ?? element.width / frameWidth) * 100)
+    ? Math.round((viewportOverride?.widthPct ?? element.widthPct ?? element.width / frameWidth) * frameWidth)
     : (viewportOverride?.width ?? element.width);
   const currentHeight = viewportOverride?.height ?? element.height;
   const currentOpacity = viewportOverride?.opacity ?? element.opacity;
@@ -1391,17 +1391,17 @@ function ElementInspector({
         </div>
         <div className="grid grid-cols-2 gap-2">
           {element.sectionId ? (
-            // Section-scoped: X and W as % of frame width, Y and H as px
+            // Section-scoped: show pixel controls, save responsive % for horizontal values.
             <>
               <label className="block">
-                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">X %</span>
+                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">X px</span>
                 <input
                   className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
-                  min="0" max="100" step="0.1" type="number"
-                  value={+(currentX).toFixed(1)}
+                  min="0" step="1" type="number"
+                  value={Math.round(currentX)}
                   onChange={(e) => {
-                    const pct = Number(e.target.value) / 100;
-                    changeViewport({ xPct: pct, x: Math.round(pct * frameWidth) });
+                    const px = Number(e.target.value);
+                    changeViewport({ xPct: px / frameWidth, x: Math.round(px) });
                   }}
                 />
               </label>
@@ -1415,14 +1415,14 @@ function ElementInspector({
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">W %</span>
+                <span className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-slate-500">W px</span>
                 <input
                   className="w-full rounded-lg border border-white/10 bg-[#181a1d] px-2 py-1.5 text-xs text-white outline-none focus:border-[#68a1ff]"
-                  min="0" max="100" step="0.1" type="number"
-                  value={+(currentWidth).toFixed(1)}
+                  min="1" step="1" type="number"
+                  value={Math.round(currentWidth)}
                   onChange={(e) => {
-                    const pct = Number(e.target.value) / 100;
-                    changeViewport({ widthPct: pct, width: Math.round(pct * frameWidth) });
+                    const px = Math.max(1, Number(e.target.value));
+                    changeViewport({ widthPct: px / frameWidth, width: Math.round(px) });
                   }}
                 />
               </label>

@@ -344,7 +344,8 @@ export function PageRenderer({
             );
             const elementViewport = mode === "admin-frame" ? viewport : undefined;
 
-            const clipChildren = props.clipChildren !== false;
+            const clipChildren =
+              section.type === "navbar" ? false : props.clipChildren !== false;
 
             return (
               <div
