@@ -38,7 +38,19 @@ function isFreeElement(value: unknown): value is FreeElement {
     value.type === "rectangle" ||
     value.type === "text" ||
     value.type === "image" ||
-    value.type === "button"
+    value.type === "button" ||
+    (value.type === "vector" &&
+      typeof value.fill === "string" &&
+      typeof value.borderColor === "string" &&
+      typeof value.borderWidth === "number" &&
+      Array.isArray(value.points) &&
+      value.points.every(
+        (point) =>
+          isRecord(point) &&
+          typeof point.x === "number" &&
+          typeof point.y === "number",
+      ) &&
+      typeof value.closed === "boolean")
   );
 }
 
@@ -62,7 +74,9 @@ export function isCanvasPageSource(
     Array.isArray(value.sections) &&
     value.sections.every(isPageSectionInstance) &&
     Array.isArray(value.elements) &&
-    value.elements.every(isFreeElement)
+    value.elements.every(isFreeElement) &&
+    (value.customCss === undefined || typeof value.customCss === "string") &&
+    (value.customJs === undefined || typeof value.customJs === "string")
   );
 }
 

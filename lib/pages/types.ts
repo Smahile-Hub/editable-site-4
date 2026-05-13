@@ -272,6 +272,10 @@ export interface CanvasPageSource {
   version: 3;
   sections: PageSectionInstance[];
   elements: FreeElement[];
+  /** Custom CSS injected into the page <style> on public render. */
+  customCss?: string;
+  /** Custom JS injected into the page <script> on public render. */
+  customJs?: string;
 }
 
 // ─── Page document ────────────────────────────────────────────────────────────

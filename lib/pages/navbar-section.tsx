@@ -827,15 +827,26 @@ export function NavbarSection(rawProps: NavbarProps) {
           from { opacity: 0; transform: scale(0.96); }
           to { opacity: 1; transform: scale(1); }
         }
+        @keyframes cms-icon-swap {
+          from { opacity: 0; transform: scale(0.55) rotate(-25deg); }
+          to   { opacity: 1; transform: scale(1)    rotate(0deg);   }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          [data-cms-navbar-menu],
+          [data-cms-navbar-icon] {
+            animation: none !important;
+            transition: none !important;
+          }
+        }
       `}</style>
 
       <div
-        className={isAutoViewport ? "md:hidden" : undefined}
+        className={isAutoViewport ? "flex md:hidden" : undefined}
         style={{
           position: "absolute",
           left: resolvedHamburgerX,
           top: resolvedHamburgerY,
-          display: isAutoViewport ? "flex" : isMobileViewport ? "flex" : "none",
+          ...(isAutoViewport ? {} : { display: isMobileViewport ? "flex" : "none" }),
           alignItems: "center",
           zIndex: 10001,
           border: controlOutline,
@@ -854,6 +865,7 @@ export function NavbarSection(rawProps: NavbarProps) {
         <button
           aria-label="Toggle menu"
           aria-expanded={menuOpen}
+          data-cms-navbar-toggle="true"
           style={{
             width: Number(p.hamburgerButtonSize),
             height: Number(p.hamburgerButtonSize),
@@ -867,6 +879,8 @@ export function NavbarSection(rawProps: NavbarProps) {
             display: "flex",
             alignItems: "center",
             position: "relative",
+            transition:
+              "background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease",
           }}
           onClick={(event) => {
             if (isEditorPreview) {
@@ -877,20 +891,31 @@ export function NavbarSection(rawProps: NavbarProps) {
             setOpen(!menuOpen);
           }}
         >
-          {renderIconGlyph({
-            icon: activeHamburgerIcon,
-            color: activeHamburgerColor,
-            barWidth: Number(p.hamburgerBarWidth),
-            barHeight: Number(p.hamburgerBarHeight),
-            gap: Number(p.hamburgerGap),
-            radius: Number(p.hamburgerBorderRadius),
-          })}
+          <span
+            key={`${activeHamburgerIcon}-${activeHamburgerColor}`}
+            data-cms-navbar-icon="true"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              animation: "cms-icon-swap 180ms ease-out",
+            }}
+          >
+            {renderIconGlyph({
+              icon: activeHamburgerIcon,
+              color: activeHamburgerColor,
+              barWidth: Number(p.hamburgerBarWidth),
+              barHeight: Number(p.hamburgerBarHeight),
+              gap: Number(p.hamburgerGap),
+              radius: Number(p.hamburgerBorderRadius),
+            })}
+          </span>
         </button>
       </div>
 
       {menuOpen && (
         <div
           className={isAutoViewport ? "md:hidden" : undefined}
+          data-cms-navbar-menu="true"
           style={{
             position: "absolute",
             left: resolvedMenuX,

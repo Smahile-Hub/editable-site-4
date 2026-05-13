@@ -1814,6 +1814,7 @@ function SectionInspector({
   onAddSectionItem,
   onSeedSection,
   onSeedHero,
+  onSyncNavbar,
 }: {
   section: PageSectionInstance;
   allSections: PageSectionInstance[];
@@ -1838,6 +1839,7 @@ function SectionInspector({
   ) => void;
   onSeedSection: (sectionId: string) => void;
   onSeedHero: (sectionId: string, preset?: HeroSeedPreset) => void;
+  onSyncNavbar?: (props: Record<string, unknown>) => void;
 }) {
   const definition = getSectionDefinition(section.type);
   const props = mergeSectionProps(definition.defaultProps, section.props);
@@ -2340,6 +2342,17 @@ function SectionInspector({
         />
       )}
 
+      {section.type === "navbar" && onSyncNavbar && (
+        <button
+          className="w-full rounded-2xl border border-sky-400/20 bg-sky-500/8 px-4 py-2.5 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/14"
+          onClick={() => onSyncNavbar(section.props)}
+          title="Copy this navbar's settings to every other page that has a navbar section"
+          type="button"
+        >
+          Apply navbar to all pages
+        </button>
+      )}
+
       <button
         className="w-full rounded-2xl border border-rose-400/20 bg-rose-500/8 px-4 py-2.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/14"
         onClick={() => onSectionDelete(section.id)}
@@ -2380,6 +2393,8 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
   const [spacePanning, setSpacePanning] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [slugDraft, setSlugDraft] = useState("");
+  const [customCssDraft, setCustomCssDraft] = useState("");
+  const [customJsDraft, setCustomJsDraft] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const [workspaceSyncState, setWorkspaceSyncState] = useState<"saved" | "saving" | "error">("saved");
   const [pageContentSyncState, setPageContentSyncState] = useState<Record<string, PageContentSyncState>>({});
@@ -2534,6 +2549,13 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
     setTitleDraft(selectedPage.title);
     setSlugDraft(selectedPage.slug);
   }, [selectedPage]);
+
+  const savedCustomCss = (currentSource && "customCss" in currentSource) ? (currentSource.customCss ?? "") : "";
+  const savedCustomJs  = (currentSource && "customJs"  in currentSource) ? (currentSource.customJs  ?? "") : "";
+  useEffect(() => {
+    setCustomCssDraft(savedCustomCss);
+    setCustomJsDraft(savedCustomJs);
+  }, [selectedPageId, savedCustomCss, savedCustomJs]);
 
   // ─── Viewport resize ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -3337,6 +3359,62 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
         sec.id === sectionId ? { ...sec, props } : sec,
       ),
     }));
+  }
+
+  async function handleSyncNavbar(props: Record<string, unknown>) {
+    const confirmed = window.confirm(
+      "Apply these navbar settings to all pages? This will overwrite each page's navbar configuration.",
+    );
+    if (!confirmed) return;
+    try {
+      const r = await fetch("/api/admin/pages/sync-navbar", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ props }),
+      });
+      if (!r.ok) throw new Error("Sync failed.");
+      const data = await r.json() as {
+        updatedCount?: number;
+        updatedPages?: Array<{ id: string; updatedAt: string }>;
+      };
+      const updatedPageIds = new Set(data.updatedPages?.map((page) => page.id));
+      if (data.updatedPages?.length) {
+        const updatedAtByPageId = new Map(
+          data.updatedPages.map((page) => [page.id, page.updatedAt]),
+        );
+        setPages((current) =>
+          sortPages(
+            current.map((page) => {
+              const updatedAt = updatedAtByPageId.get(page.id);
+              return updatedAt ? { ...page, updatedAt } : page;
+            }),
+          ),
+        );
+      }
+      setPageSources((prev) => {
+        const next = Object.fromEntries(
+          Object.entries(prev).map(([pageId, source]) => [
+            pageId,
+            updatedPageIds.size > 0 && !updatedPageIds.has(pageId)
+              ? source
+              : {
+                  ...source,
+                  sections: source.sections.map((section) =>
+                    section.type === "navbar"
+                      ? { ...section, props: { ...section.props, ...props } }
+                      : section,
+                  ),
+                },
+          ]),
+        ) as Record<string, CanvasPageSource>;
+        pageSourcesRef.current = next;
+        return next;
+      });
+      setNotice({ kind: "success", message: `Navbar applied to ${data.updatedCount ?? "all"} pages.` });
+    } catch {
+      setNotice({ kind: "error", message: "Failed to sync navbar." });
+    }
   }
 
   function handleSectionDelete(sectionId: string) {
@@ -4963,6 +5041,7 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                 onAddSectionItem={handleAddSectionItem}
                 onSeedSection={handleSeedSection}
                 onSeedHero={handleSeedHero}
+                onSyncNavbar={(props) => void handleSyncNavbar(props)}
               />
             )}
 
@@ -5035,6 +5114,53 @@ export function AdminApp({ initialPages, initialWorkspace }: AdminAppProps) {
                         Publish live
                       </button>
                     )}
+                  </div>
+                </div>
+
+                <div className="rounded-3xl border border-white/8 bg-white/4 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Custom scripts</p>
+                  <p className="mt-1.5 text-[11px] leading-5 text-slate-500">
+                    CSS is previewed in the editor. JavaScript runs on public pages for custom animations, widgets, and behaviour.
+                  </p>
+                  <div className="mt-4 space-y-3">
+                    <label className="block">
+                      <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">CSS</span>
+                      <textarea
+                        className="w-full rounded-2xl border border-white/10 bg-[#181a1d] px-4 py-3 font-mono text-xs text-white outline-none transition focus:border-[#68a1ff]"
+                        onChange={(e) => setCustomCssDraft(e.target.value)}
+                        placeholder=".my-class { color: red; }"
+                        rows={5}
+                        spellCheck={false}
+                        value={customCssDraft}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-2 block text-xs uppercase tracking-[0.18em] text-slate-500">JavaScript</span>
+                      <textarea
+                        className="w-full rounded-2xl border border-white/10 bg-[#181a1d] px-4 py-3 font-mono text-xs text-white outline-none transition focus:border-[#68a1ff]"
+                        onChange={(e) => setCustomJsDraft(e.target.value)}
+                        placeholder="document.querySelector('.my-class').addEventListener('click', () => { ... });"
+                        rows={5}
+                        spellCheck={false}
+                        value={customJsDraft}
+                      />
+                    </label>
+                    <button
+                      className="w-full rounded-2xl bg-[#1682ff] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1074e8] disabled:opacity-50"
+                      disabled={!selectedPageId || !currentSource}
+                      onClick={() => {
+                        if (!selectedPageId || !currentSource) return;
+                        updatePageSource(selectedPageId, (s) => ({
+                          ...s,
+                          customCss: customCssDraft,
+                          customJs: customJsDraft,
+                        }));
+                        setNotice({ kind: "success", message: "Custom scripts saved." });
+                      }}
+                      type="button"
+                    >
+                      Save scripts
+                    </button>
                   </div>
                 </div>
 

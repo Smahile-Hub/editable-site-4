@@ -292,6 +292,8 @@ export function PageRenderer({
 }: PageRendererProps) {
   const sections = getSourceSections(page.source);
   const elements = getSourceElements(page.source);
+  const customCss = "customCss" in page.source ? page.source.customCss : undefined;
+  const customJs = "customJs" in page.source ? page.source.customJs : undefined;
   const hasContent = sections.length > 0 || elements.length > 0;
 
   const hasFadeTransition = elements.some((el) =>
@@ -399,6 +401,14 @@ export function PageRenderer({
 
       {/* Element animation runner — activates scroll/hover/click/load effects */}
       {mode === "public" && <AnimationRunner />}
+
+      {/* Custom CSS per page */}
+      {customCss && <style>{customCss}</style>}
+
+      {/* Custom JS per page — public only, not injected in admin preview */}
+      {customJs && mode === "public" && (
+        <script dangerouslySetInnerHTML={{ __html: customJs }} />
+      )}
     </main>
   );
 }
